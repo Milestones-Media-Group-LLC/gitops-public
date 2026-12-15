@@ -1,0 +1,110 @@
+version: 1
+repository: Milestones-Media-Group-LLC/gitops-public
+
+actions:
+  - id: artifact-manifest
+    path: actions/artifact-manifest/action.yml
+    description: "Writes, validates, verifies, or plans promotions for digest-pinned release manifests via scripts/js/artifact_manifest.js."
+    use_when: "Implementing build-once, retag/promote-many release pipelines."
+
+  - id: auto-promote
+    path: actions/auto-promote/action.yml
+    description: "Opens or updates an integration-to-main promotion PR preserving the certified tree and arms Auto-Merge via scripts/js/auto_promote.js."
+    use_when: "Promoting verified integration commits to main automatically."
+
+  - id: ci-gate
+    path: actions/ci-gate/action.yml
+    description: "Aggregates upstream job results fail-closed via scripts/js/ci_gate.js with a Markdown summary."
+    use_when: "Providing a single stable required status check across path-filtered or matrix CI jobs."
+
+  - id: merge-queue
+    path: actions/merge-queue/action.yml
+    description: "Runs FIFO auto-merge queue reconciliation and PR rebasing via scripts/js/merge_queue.js."
+    use_when: "Serializing PR merges and rebasing queued branches without GitHub Enterprise merge queues."
+
+  - id: mint-sync-token
+    path: actions/mint-sync-token/action.yml
+    description: "Detects optional GitHub App or PAT credentials and mints a scoped token with clean fallback to GITHUB_TOKEN."
+    use_when: "Bot-created PRs or pushes need to trigger follow-up workflows cleanly."
+
+  - id: pr-policy
+    path: actions/pr-policy/action.yml
+    description: "Evaluates branch promotion policy and prevents main-to-integration backmerges via scripts/js/pr_policy.js."
+    use_when: "Enforcing clean promotion lanes while allowing external fork contributor branches."
+
+  - id: rc-autotag
+    path: actions/rc-autotag/action.yml
+    description: "Computes and optionally tags the next vX.Y.Z-rc.N release candidate on main via scripts/py/release_tagger.py."
+    use_when: "Automating SemVer release-candidate tagging on production trunk merges."
+
+  - id: tree-gate
+    path: actions/tree-gate/action.yml
+    description: "Skips duplicate heavy CI for an already-verified git tree via marker refs (scripts/js/tree_gate.js)."
+    use_when: "Avoiding redundant CI builds when rebase/promotion commits share an identical source tree."
+
+  - id: verify-versions
+    path: actions/verify-versions/action.yml
+    description: "Verifies VERSION, Cargo.toml, Cargo.lock, pubspec.yaml, and pyproject.toml SemVer alignment."
+    use_when: "Guarding against polyglot version drift in CI or release hardening."
+
+workflows:
+  - id: brick-auto-promote
+    path: .github/workflows/brick-auto-promote.yml
+    description: "Reusable workflow that opens/updates an integration -> main promotion PR with certified tree parity."
+    use_when: "Promoting a verified integration branch into main automatically."
+
+  - id: brick-go-check
+    path: .github/workflows/brick-go-check.yml
+    description: "Reusable hosted-runner Go module check (go vet, go test -race, optional custom build)."
+    use_when: "Running standard Go CI on public repositories."
+
+  - id: brick-merge-queue
+    path: .github/workflows/brick-merge-queue.yml
+    description: "Reusable fork-safe FIFO auto-merge queue and trunk-push PR rebaser."
+    use_when: "Operating an automated rebase-based merge queue on same-repo PRs."
+
+  - id: brick-pr-policy
+    path: .github/workflows/brick-pr-policy.yml
+    description: "Reusable branch promotion policy gate ('Validate PR Promotion Source') with fork support."
+    use_when: "Blocking backmerges and protecting main while keeping external fork PRs friction-free."
+
+  - id: brick-rc-autotag
+    path: .github/workflows/brick-rc-autotag.yml
+    description: "Reusable workflow computing and tagging the next vX.Y.Z-rc.N on main."
+    use_when: "Auto-tagging release candidates after merges to main."
+
+  - id: brick-release-train
+    path: .github/workflows/brick-release-train.yml
+    description: "Reusable batched release train controller checking pending commit counts, hold labels, and green CI."
+    use_when: "Batching integration merges into periodic or threshold-based promotions to main."
+
+  - id: brick-rust-check
+    path: .github/workflows/brick-rust-check.yml
+    description: "Reusable hosted-runner Rust workspace check (rustfmt, clippy -D warnings, cargo test, optional wasm32-wasip1)."
+    use_when: "Running standard Rust CI without custom container images."
+
+  - id: brick-rust-release
+    path: .github/workflows/brick-rust-release.yml
+    description: "Reusable cross-platform Rust release builder (Linux, macOS, Windows), SHA256SUMS, and GitHub Release publisher."
+    use_when: "Shipping verified multi-platform Rust binaries on v* tag pushes."
+
+  - id: brick-tree-gate
+    path: .github/workflows/brick-tree-gate.yml
+    description: "Reusable git-tree CI cache lookup paired with code-only path filtering."
+    use_when: "Skipping heavy builds on doc-only changes or already-verified git trees."
+
+  - id: brick-tree-gate-record
+    path: .github/workflows/brick-tree-gate-record.yml
+    description: "Reusable fork-safe git-tree CI marker recorder invoked after heavy suites pass."
+    use_when: "Recording verified source tree SHAs after green CI runs."
+
+rulesets:
+  - id: ruleset-integration
+    path: resources/rulesets/integration.json
+    description: "GitHub branch ruleset enforcing linear rebase history and required status checks on integration."
+    use_when: "Bootstrapping the integration trunk in a public or internal repo."
+
+  - id: ruleset-main
+    path: resources/rulesets/main.json
+    description: "GitHub branch ruleset protecting main with strict status checks and merge-commit promotions."
+    use_when: "Bootstrapping the production main trunk."

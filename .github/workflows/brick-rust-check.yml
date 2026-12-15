@@ -1,0 +1,100 @@
+name: "Brick: Rust Workspace Check"
+
+on:
+  workflow_call:
+    inputs:
+      working_directory:
+        description: "Directory containing Cargo workspace"
+        required: false
+        type: string
+        default: "."
+      run_fmt:
+        description: "Run cargo fmt --all -- --check"
+        required: false
+        type: boolean
+        default: true
+      run_clippy:
+        description: "Run cargo clippy with -D warnings"
+        required: false
+        type: boolean
+        default: true
+      run_tests:
+        description: "Run cargo test --workspace"
+        required: false
+        type: boolean
+        default: true
+      locked:
+        description: "Pass --locked to cargo commands"
+        required: false
+        type: boolean
+        default: true
+      extra_cargo_args:
+        description: "Optional extra flags passed to cargo clippy and cargo test"
+        required: false
+        type: string
+        default: ""
+      wasm_package:
+        description: "Optional crate name to compile-check for wasm32-wasip1"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  rust-check:
+    name: "Rust Fmt, Clippy & Tests"
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.working_directory }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: "Install Rust stable toolchain"
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: ${{ inputs.wasm_package != '' && 'wasm32-wasip1' || '' }}
+
+      - name: "Cache Cargo dependencies and build artifacts"
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ inputs.working_directory }} -> target
+
+      - name: "Check Rust formatting (rustfmt)"
+        if: inputs.run_fmt
+        run: cargo fmt --all -- --check
+
+      - name: "Run Clippy (-D warnings)"
+        if: inputs.run_clippy
+        env:
+          LOCKED_FLAG: ${{ inputs.locked && '--locked' || '' }}
+          EXTRA_ARGS: ${{ inputs.extra_cargo_args }}
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC2086
+          cargo clippy --workspace --all-targets $LOCKED_FLAG $EXTRA_ARGS -- -D warnings
+
+      - name: "Run Rust workspace tests"
+        if: inputs.run_tests
+        env:
+          LOCKED_FLAG: ${{ inputs.locked && '--locked' || '' }}
+          EXTRA_ARGS: ${{ inputs.extra_cargo_args }}
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC2086
+          cargo test --workspace $LOCKED_FLAG $EXTRA_ARGS
+
+      - name: "Check wasm32-wasip1 target build"
+        if: inputs.wasm_package != ''
+        env:
+          LOCKED_FLAG: ${{ inputs.locked && '--locked' || '' }}
+          WASM_PKG: ${{ inputs.wasm_package }}
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC2086
+          cargo check $LOCKED_FLAG --target wasm32-wasip1 -p "$WASM_PKG"

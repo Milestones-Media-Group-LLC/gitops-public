@@ -1,0 +1,29 @@
+name: "Verify Polyglot Manifest Versions"
+description: "Verifies VERSION, Cargo.toml, Cargo.lock, pubspec.yaml, and pyproject.toml SemVer alignment."
+
+inputs:
+  root:
+    description: "Repository root path relative to workspace"
+    required: false
+    default: "."
+  expected_version:
+    description: "Optional expected SemVer string or tag to enforce"
+    required: false
+    default: ""
+
+runs:
+  using: "composite"
+  steps:
+    - name: "Run release_tagger.py verify-versions"
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        INPUT_ROOT: ${{ inputs.root }}
+        EXPECTED_VERSION: ${{ inputs.expected_version }}
+      run: |
+        set -euo pipefail
+        args=(verify-versions --root "$INPUT_ROOT")
+        if [ -n "$EXPECTED_VERSION" ]; then
+          args+=("$EXPECTED_VERSION")
+        fi
+        python3 "$ACTION_PATH/../../scripts/py/release_tagger.py" "${args[@]}"

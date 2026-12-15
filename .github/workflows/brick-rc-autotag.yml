@@ -1,0 +1,80 @@
+name: "Brick: RC Auto-Tag"
+
+on:
+  workflow_call:
+    inputs:
+      mode:
+        description: "Tag computation mode (version-file | tag-driven)"
+        required: false
+        type: string
+        default: "version-file"
+      target_sha:
+        description: "Commit SHA on main to tag (defaults to github.sha)"
+        required: false
+        type: string
+        default: ""
+      dispatch_workflow:
+        description: "Optional workflow filename in caller repo to dispatch after creating an RC tag"
+        required: false
+        type: string
+        default: ""
+      dispatch_input_key:
+        description: "Workflow dispatch input field name carrying the RC tag"
+        required: false
+        type: string
+        default: "tag_name"
+    outputs:
+      tag:
+        description: "Computed or existing RC tag"
+        value: ${{ jobs.autotag.outputs.tag }}
+      created:
+        description: "'true' if a new tag was created and pushed"
+        value: ${{ jobs.autotag.outputs.created }}
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  autotag:
+    name: "Derive and Apply RC Tag"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.rc.outputs.tag }}
+      created: ${{ steps.rc.outputs.created }}
+    steps:
+      - name: "Checkout repository with full history and tags"
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.target_sha || github.sha }}
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: "Compute and push next RC tag"
+        id: rc
+        uses: Milestones-Media-Group-LLC/gitops-public/actions/rc-autotag@main
+        with:
+          root: "."
+          mode: ${{ inputs.mode }}
+          sha: ${{ inputs.target_sha || github.sha }}
+          push_tag: "true"
+          verify_main_tip: "true"
+
+      - name: "Dispatch downstream release workflow"
+        if: inputs.dispatch_workflow != '' && steps.rc.outputs.created == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          WORKFLOW_ID: ${{ inputs.dispatch_workflow }}
+          INPUT_KEY: ${{ inputs.dispatch_input_key }}
+          TAG_VALUE: ${{ steps.rc.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh api "repos/${REPO}/actions/workflows/${WORKFLOW_ID}/dispatches" \
+            -f ref=main \
+            -f "inputs[${INPUT_KEY}]=${TAG_VALUE}"
+          echo "Dispatched ${WORKFLOW_ID} with ${INPUT_KEY}=${TAG_VALUE}"

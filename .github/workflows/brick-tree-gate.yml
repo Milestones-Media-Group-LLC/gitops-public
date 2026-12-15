@@ -1,0 +1,75 @@
+name: "Brick: Tree Gate (Check)"
+
+# Checks <prefix>/<name>/<tree-sha> via actions/tree-gate and evaluates dorny/paths-filter
+# for code changes (excluding docs/ and Markdown files).
+on:
+  workflow_call:
+    inputs:
+      name:
+        description: "Gate name, e.g. ci-heavy"
+        required: true
+        type: string
+      enabled:
+        description: "Set to vars.LAYERED_CI == 'true' to honor tree markers"
+        required: false
+        type: boolean
+        default: false
+      rev:
+        description: "Revision whose tree is gated"
+        required: false
+        type: string
+        default: "HEAD"
+      remote:
+        description: "Remote holding marker refs"
+        required: false
+        type: string
+        default: "origin"
+      prefix:
+        description: "Ref prefix holding tree markers (e.g. refs/gitops/gate)"
+        required: false
+        type: string
+        default: "refs/gitops/gate"
+    outputs:
+      hit:
+        description: "'true' if this tree already passed the named gate"
+        value: ${{ jobs.tree.outputs.hit }}
+      tree:
+        description: "Git tree SHA of rev"
+        value: ${{ jobs.tree.outputs.tree }}
+      code:
+        description: "'true' if non-doc code paths changed on pull_request"
+        value: ${{ jobs.tree.outputs.code }}
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  tree:
+    name: "Tree Gate"
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      hit: ${{ steps.gate.outputs.hit }}
+      tree: ${{ steps.gate.outputs.tree }}
+      code: ${{ steps.filter.outputs.code }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: gate
+        uses: Milestones-Media-Group-LLC/gitops-public/actions/tree-gate@main
+        with:
+          mode: check
+          name: ${{ inputs.name }}
+          rev: ${{ inputs.rev }}
+          remote: ${{ inputs.remote }}
+          prefix: ${{ inputs.prefix }}
+          enabled: ${{ inputs.enabled && 'true' || 'false' }}
+      - id: filter
+        uses: dorny/paths-filter@v4
+        with:
+          filters: |
+            code:
+              - '**'
+              - '!docs/**'
+              - '!.context/**'
+              - '!**.md'

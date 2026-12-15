@@ -1,0 +1,52 @@
+name: "PR Branch Promotion Policy Guard"
+description: "Evaluates Modified Git Flow branch promotion rules using scripts/js/pr_policy.js."
+
+inputs:
+  event_path:
+    description: "Path to GitHub pull_request event JSON payload"
+    required: false
+    default: "${{ github.event_path }}"
+  base_ref:
+    description: "Explicit target base branch override"
+    required: false
+    default: ""
+  head_ref:
+    description: "Explicit source head branch override"
+    required: false
+    default: ""
+  head_repo:
+    description: "Explicit source head repository (owner/repo) override"
+    required: false
+    default: ""
+  base_repo:
+    description: "Explicit target base repository (owner/repo) override"
+    required: false
+    default: ""
+  allow_fork_branches:
+    description: "Set to 'true' to permit contributor branches from external forks targeting integration"
+    required: false
+    default: "false"
+
+runs:
+  using: "composite"
+  steps:
+    - name: "Run pr_policy.js"
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        INPUT_EVENT_PATH: ${{ inputs.event_path }}
+        INPUT_BASE_REF: ${{ inputs.base_ref }}
+        INPUT_HEAD_REF: ${{ inputs.head_ref }}
+        INPUT_HEAD_REPO: ${{ inputs.head_repo }}
+        INPUT_BASE_REPO: ${{ inputs.base_repo }}
+        ALLOW_FORK_BRANCHES: ${{ inputs.allow_fork_branches }}
+      run: |
+        set -euo pipefail
+        args=()
+        if [ -n "$INPUT_BASE_REF" ]; then args+=(--base "$INPUT_BASE_REF"); fi
+        if [ -n "$INPUT_HEAD_REF" ]; then args+=(--head "$INPUT_HEAD_REF"); fi
+        if [ -n "$INPUT_HEAD_REPO" ]; then args+=(--head-repo "$INPUT_HEAD_REPO"); fi
+        if [ -n "$INPUT_BASE_REPO" ]; then args+=(--base-repo "$INPUT_BASE_REPO"); fi
+        if [ -n "$INPUT_EVENT_PATH" ]; then args+=(--event-path "$INPUT_EVENT_PATH"); fi
+        if [ "$ALLOW_FORK_BRANCHES" = "true" ]; then args+=(--allow-fork-branches); fi
+        node "$ACTION_PATH/../../scripts/js/pr_policy.js" "${args[@]}"

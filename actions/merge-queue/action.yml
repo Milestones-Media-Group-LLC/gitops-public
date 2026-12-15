@@ -1,0 +1,143 @@
+name: "FIFO Auto-Merge Queue & Rebaser"
+description: "Runs scripts/js/merge_queue.js handleEvent to rebase and reconcile auto-merge PR queues."
+
+inputs:
+  github_token:
+    description: "GitHub token with contents, pull-requests, and issues write permissions"
+    required: true
+    default: "${{ github.token }}"
+  base_branch:
+    description: "Default target base branch to reconcile"
+    required: false
+    default: "integration"
+  allowed_base_refs:
+    description: "Comma-separated list of base branches managed by the merge queue"
+    required: false
+    default: "integration,main"
+  required_checks:
+    description: "Optional comma-separated list of required check names (empty = fail on any check failure)"
+    required: false
+    default: ""
+  pr_number:
+    description: "Optional specific PR number to rebase (for workflow_dispatch forwarding)"
+    required: false
+    default: ""
+  auto_rebase_mode:
+    description: "Auto-rebase scope for non-queued PRs on trunk push (labeled-and-bots | queue-only | all-ready)"
+    required: false
+    default: "labeled-and-bots"
+  auto_rebase_label:
+    description: "Label opting non-bot PRs into automatic rebase on trunk pushes"
+    required: false
+    default: "autorebase"
+  max_auto_rebases:
+    description: "Maximum number of non-queued PRs to auto-rebase per trunk push"
+    required: false
+    default: "5"
+  auto_arm_mode:
+    description: "Auto-arm GitHub Auto-Merge on PR open/reopen/ready_for_review (off | bots-only | all-ready)"
+    required: false
+    default: "off"
+  auto_arm_bases:
+    description: "Comma-separated base branches eligible for automatic auto-merge arming"
+    required: false
+    default: "integration"
+  auto_arm_merge_method:
+    description: "Merge method to arm when auto_arm_mode enables Auto-Merge (REBASE | MERGE | SQUASH)"
+    required: false
+    default: "REBASE"
+  auto_arm_skip_labels:
+    description: "Comma-separated labels that opt a PR out of automatic Auto-Merge arming"
+    required: false
+    default: "do-not-merge,hold,manual-merge"
+  token_source:
+    description: "Credential tier label for queue comments (github-app | pat | github-token)"
+    required: false
+    default: "github-token"
+
+runs:
+  using: "composite"
+  steps:
+    - name: "Execute merge_queue.js handleEvent"
+      uses: actions/github-script@v7
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        BASE_BRANCH: ${{ inputs.base_branch }}
+        ALLOWED_BASE_REFS: ${{ inputs.allowed_base_refs }}
+        REQUIRED_CHECKS: ${{ inputs.required_checks }}
+        INPUT_PR_NUMBER: ${{ inputs.pr_number }}
+        AUTO_REBASE_MODE: ${{ inputs.auto_rebase_mode }}
+        AUTO_REBASE_LABEL: ${{ inputs.auto_rebase_label }}
+        MAX_AUTO_REBASES: ${{ inputs.max_auto_rebases }}
+        AUTO_ARM_MODE: ${{ inputs.auto_arm_mode }}
+        AUTO_ARM_BASES: ${{ inputs.auto_arm_bases }}
+        AUTO_ARM_MERGE_METHOD: ${{ inputs.auto_arm_merge_method }}
+        AUTO_ARM_SKIP_LABELS: ${{ inputs.auto_arm_skip_labels }}
+        TOKEN_SOURCE: ${{ inputs.token_source }}
+      with:
+        github-token: ${{ inputs.github_token }}
+        script: |
+          const path = require('path');
+          const { execFileSync } = require('child_process');
+          const queue = require(path.resolve(process.env.ACTION_PATH, '../../scripts/js/merge_queue.js'));
+
+          const runGit = (args) => {
+            core.info(`$ git ${args.join(' ')}`);
+            return execFileSync('git', args, { encoding: 'utf8' }).trim();
+          };
+
+          const allowedBaseRefs = String(process.env.ALLOWED_BASE_REFS || 'integration,main')
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean);
+
+          const rawRequired = String(process.env.REQUIRED_CHECKS || '')
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean);
+          const requiredChecks = rawRequired.length > 0 ? rawRequired : null;
+
+          const parsedCap = Number.parseInt(String(process.env.MAX_AUTO_REBASES || '5'), 10);
+          const maxAutoRebases = Number.isInteger(parsedCap) && parsedCap >= 0 ? parsedCap : 5;
+
+          const autoArmBases = String(process.env.AUTO_ARM_BASES || 'integration')
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean);
+
+          const autoArmSkipLabels = String(
+            process.env.AUTO_ARM_SKIP_LABELS || 'do-not-merge,hold,manual-merge'
+          )
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean);
+
+          const overridePr = String(process.env.INPUT_PR_NUMBER || '').trim();
+          const effectiveContext = overridePr
+            ? {
+                ...context,
+                eventName: 'workflow_dispatch',
+                payload: {
+                  ...context.payload,
+                  inputs: { ...(context.payload?.inputs || {}), pr_number: overridePr },
+                },
+              }
+            : context;
+
+          await queue.handleEvent({
+            github,
+            context: effectiveContext,
+            core,
+            runGit,
+            baseRef: process.env.BASE_BRANCH || 'integration',
+            allowedBaseRefs,
+            requiredChecks,
+            autoRebaseMode: process.env.AUTO_REBASE_MODE || 'labeled-and-bots',
+            autoRebaseLabel: process.env.AUTO_REBASE_LABEL || 'autorebase',
+            maxAutoRebases,
+            autoArmMode: process.env.AUTO_ARM_MODE || 'off',
+            autoArmBases,
+            autoArmMergeMethod: process.env.AUTO_ARM_MERGE_METHOD || 'REBASE',
+            autoArmSkipLabels,
+            tokenSource: process.env.TOKEN_SOURCE || 'github-token',
+          });

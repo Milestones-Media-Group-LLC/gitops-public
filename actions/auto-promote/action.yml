@@ -1,0 +1,98 @@
+name: "Auto-Promote Integration to Main"
+description: "Opens or updates an ephemeral promotion PR from integration to main and arms GitHub Auto-Merge via scripts/js/auto_promote.js."
+
+inputs:
+  github_token:
+    description: "GitHub token with contents and pull-requests write permissions (App token preferred so checks trigger)"
+    required: true
+    default: "${{ github.token }}"
+  source_branch:
+    description: "Source integration branch to promote"
+    required: false
+    default: "integration"
+  target_branch:
+    description: "Target release branch to promote into"
+    required: false
+    default: "main"
+  promotion_branch:
+    description: "Ephemeral promotion branch name matching {user}/promote/{slug}"
+    required: false
+    default: "ci-bot/promote/integration"
+  target_sha:
+    description: "Expected tip SHA of source_branch (empty resolves origin/source_branch)"
+    required: false
+    default: ""
+  merge_method:
+    description: "GitHub Auto-Merge method (MERGE, SQUASH, or REBASE)"
+    required: false
+    default: "MERGE"
+  auto_merge:
+    description: "Enable GitHub Auto-Merge on the promotion PR"
+    required: false
+    default: "true"
+  token_source:
+    description: "Credential tier label for logging (github-app, pat, or github-token)"
+    required: false
+    default: "github-token"
+
+outputs:
+  action:
+    description: "Outcome action (promoted_pr_opened, promoted_pr_updated, merged, up_to_date, stale, opened_with_warning)"
+    value: ${{ steps.promote.outputs.action }}
+  pr_number:
+    description: "Promotion pull request number if opened or updated"
+    value: ${{ steps.promote.outputs.pr_number }}
+  pr_url:
+    description: "Promotion pull request URL if opened or updated"
+    value: ${{ steps.promote.outputs.pr_url }}
+  sha:
+    description: "Evaluated source commit SHA"
+    value: ${{ steps.promote.outputs.sha }}
+  auto_merge_armed:
+    description: "Whether GitHub Auto-Merge is armed or already merged ('true' or 'false')"
+    value: ${{ steps.promote.outputs.auto_merge_armed }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: "Execute auto_promote.js promoteIntegration"
+      id: promote
+      uses: actions/github-script@v7
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        SOURCE_BRANCH: ${{ inputs.source_branch }}
+        TARGET_BRANCH: ${{ inputs.target_branch }}
+        PROMOTION_BRANCH: ${{ inputs.promotion_branch }}
+        TARGET_SHA: ${{ inputs.target_sha }}
+        MERGE_METHOD: ${{ inputs.merge_method }}
+        AUTO_MERGE: ${{ inputs.auto_merge }}
+        TOKEN_SOURCE: ${{ inputs.token_source }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      with:
+        github-token: ${{ inputs.github_token }}
+        script: |
+          const path = require('path');
+          const { execFileSync } = require('child_process');
+          const promo = require(path.resolve(process.env.ACTION_PATH, '../../scripts/js/auto_promote.js'));
+
+          const runGit = (args) => {
+            core.info(`$ git ${args.join(' ')}`);
+            return execFileSync('git', args, { encoding: 'utf8' }).trim();
+          };
+
+          const autoMerge = String(process.env.AUTO_MERGE || 'true').trim().toLowerCase() === 'true';
+
+          await promo.promoteIntegration({
+            github,
+            context,
+            core,
+            runGit,
+            sourceBranch: process.env.SOURCE_BRANCH || 'integration',
+            targetBranch: process.env.TARGET_BRANCH || 'main',
+            promotionBranch: process.env.PROMOTION_BRANCH || 'ci-bot/promote/integration',
+            targetSha: process.env.TARGET_SHA || '',
+            mergeMethod: process.env.MERGE_METHOD || 'MERGE',
+            autoMerge,
+            tokenSource: process.env.TOKEN_SOURCE || 'github-token',
+            runUrl: process.env.RUN_URL || '',
+          });

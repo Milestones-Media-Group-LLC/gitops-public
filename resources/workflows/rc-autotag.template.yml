@@ -1,0 +1,32 @@
+name: "Auto-Tag Release Candidates on Main"
+
+# Composes directly from gitops-public brick-rc-autotag.yml.
+# Alternative (step-level customization): use `actions/rc-autotag@main`
+# inside a custom hardening/release job.
+
+on:
+  workflow_run:
+    workflows: ["Production Hardening"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  autotag:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
+    uses: Milestones-Media-Group-LLC/gitops-public/.github/workflows/brick-rc-autotag.yml@main
+    with:
+      target_sha: ${{ github.event.workflow_run.head_sha || github.sha }}
+      # Optional: dispatch your repo's release workflow once an RC tag is minted:
+      # dispatch_workflow: release.yml
+      # dispatch_input_key: tag_name
+    secrets: inherit

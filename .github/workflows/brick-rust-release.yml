@@ -1,0 +1,148 @@
+name: "Brick: Cross-Platform Rust Release"
+
+on:
+  workflow_call:
+    inputs:
+      package:
+        description: "Cargo package name to build (defaults to binary name)"
+        required: true
+        type: string
+      binary:
+        description: "Binary filename without .exe suffix"
+        required: true
+        type: string
+      archive_prefix:
+        description: "Archive filename prefix (defaults to binary name)"
+        required: false
+        type: string
+        default: ""
+      include_files:
+        description: "Space-separated extra repo files to include in each release archive"
+        required: false
+        type: string
+        default: "LICENSE README.md"
+      verify_cmd:
+        description: "Optional verification command executed after build (BIN env points to target/release/<binary>)"
+        required: false
+        type: string
+        default: ""
+      publish_release:
+        description: "Set to true on tag pushes (e.g. startsWith(github.ref, 'refs/tags/v')) to create a GitHub Release"
+        required: false
+        type: boolean
+        default: false
+      release_title_prefix:
+        description: "Prefix for GitHub Release title (e.g. 'NFRD')"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: "Build (${{ matrix.target }})"
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            archive: tar.gz
+            ext: ""
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            archive: tar.gz
+            ext: ""
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            archive: zip
+            ext: ".exe"
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: "Install Rust stable toolchain"
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: "Cache Cargo dependencies"
+        uses: Swatinem/rust-cache@v2
+
+      - name: "Build release binary"
+        env:
+          PKG: ${{ inputs.package }}
+        run: cargo build --locked --release -p "$PKG"
+
+      - name: "Verify release binary"
+        if: inputs.verify_cmd != ''
+        shell: bash
+        env:
+          BIN: target/release/${{ inputs.binary }}${{ matrix.ext }}
+          VERIFY_CMD: ${{ inputs.verify_cmd }}
+        run: bash -euo pipefail -c "$VERIFY_CMD"
+
+      - name: "Package release archive"
+        shell: bash
+        env:
+          PREFIX: ${{ inputs.archive_prefix || inputs.binary }}
+          TAG: ${{ github.ref_name }}
+          TARGET: ${{ matrix.target }}
+          ARCHIVE: ${{ matrix.archive }}
+          BIN_NAME: ${{ inputs.binary }}${{ matrix.ext }}
+          EXTRA_FILES: ${{ inputs.include_files }}
+        run: |
+          set -euo pipefail
+          STAGE="${PREFIX}-${TAG}-${TARGET}"
+          mkdir -p "dist/${STAGE}"
+          cp "target/release/${BIN_NAME}" "dist/${STAGE}/${BIN_NAME}"
+          for f in $EXTRA_FILES; do
+            if [ -f "$f" ]; then cp "$f" "dist/${STAGE}/"; fi
+          done
+          if [ "${ARCHIVE}" = "tar.gz" ]; then
+            tar -C dist -czf "dist/${STAGE}.tar.gz" "${STAGE}"
+          else
+            powershell -Command "Compress-Archive -Path 'dist/${STAGE}' -DestinationPath 'dist/${STAGE}.zip'"
+          fi
+          rm -rf "dist/${STAGE}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.target }}
+          path: dist/*
+
+  publish:
+    name: "Publish GitHub Release"
+    if: inputs.publish_release && startsWith(github.ref, 'refs/tags/v')
+    needs: [build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+
+      - name: "Generate SHA-256 checksums"
+        working-directory: dist
+        run: sha256sum * > SHA256SUMS.txt
+
+      - name: "Create GitHub Release"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          TITLE_PREFIX: ${{ inputs.release_title_prefix || inputs.binary }}
+        run: |
+          set -euo pipefail
+          PRERELEASE_FLAG=""
+          if [[ "${TAG}" == *-* ]]; then
+            PRERELEASE_FLAG="--prerelease"
+          fi
+          gh release create "${TAG}" dist/* \
+            --title "${TITLE_PREFIX} ${TAG}" \
+            --generate-notes \
+            ${PRERELEASE_FLAG}

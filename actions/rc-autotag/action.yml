@@ -1,0 +1,89 @@
+name: "Auto-Tag Release Candidate"
+description: "Computes and optionally pushes the next vX.Y.Z-rc.N annotated Git tag via release_tagger.py."
+
+inputs:
+  root:
+    description: "Repository root path relative to workspace"
+    required: false
+    default: "."
+  mode:
+    description: "Tag computation mode (version-file | tag-driven)"
+    required: false
+    default: "version-file"
+  sha:
+    description: "Target commit SHA to evaluate and tag"
+    required: false
+    default: "${{ github.sha }}"
+  push_tag:
+    description: "If 'true', create and push annotated Git tag when a new RC tag is computed"
+    required: false
+    default: "true"
+  verify_main_tip:
+    description: "If 'true', fetch origin/main and skip tagging if sha is behind origin/main"
+    required: false
+    default: "true"
+
+outputs:
+  tag:
+    description: "Computed or existing RC tag (empty if skipped or already released)"
+    value: ${{ steps.autotag.outputs.tag }}
+  existing:
+    description: "'true' if target commit already carried the RC tag"
+    value: ${{ steps.autotag.outputs.existing }}
+  created:
+    description: "'true' if a new tag was created and pushed during this run"
+    value: ${{ steps.autotag.outputs.created }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: "Compute and push next RC tag"
+      id: autotag
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        INPUT_ROOT: ${{ inputs.root }}
+        INPUT_MODE: ${{ inputs.mode }}
+        TARGET_SHA: ${{ inputs.sha }}
+        PUSH_TAG: ${{ inputs.push_tag }}
+        VERIFY_MAIN_TIP: ${{ inputs.verify_main_tip }}
+      run: |
+        set -euo pipefail
+        if [ "$VERIFY_MAIN_TIP" = "true" ]; then
+          git -C "$INPUT_ROOT" fetch origin main --tags --force
+          if [ "$TARGET_SHA" != "$(git -C "$INPUT_ROOT" rev-parse origin/main)" ]; then
+            echo "Commit $TARGET_SHA is behind origin/main; skipping stale RC auto-tag."
+            echo "tag=" >> "$GITHUB_OUTPUT"
+            echo "existing=false" >> "$GITHUB_OUTPUT"
+            echo "created=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+        fi
+
+        kv_out="$(python3 "$ACTION_PATH/../../scripts/py/release_tagger.py" next-rc --root "$INPUT_ROOT" --mode "$INPUT_MODE" --sha "$TARGET_SHA" --format kv)"
+        tag=""
+        existing="false"
+        while IFS='=' read -r k v; do
+          case "$k" in
+            tag) tag="$v" ;;
+            existing) existing="$v" ;;
+          esac
+        done <<<"$kv_out"
+
+        created="false"
+        if [ -n "$tag" ] && [ "$existing" != "true" ] && [ "$PUSH_TAG" = "true" ]; then
+          git -C "$INPUT_ROOT" config user.name "github-actions[bot]"
+          git -C "$INPUT_ROOT" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C "$INPUT_ROOT" tag -a "$tag" -m "Release candidate $tag" "$TARGET_SHA"
+          git -C "$INPUT_ROOT" push origin "refs/tags/$tag"
+          created="true"
+          echo "Tagged $TARGET_SHA as $tag"
+        elif [ -n "$tag" ]; then
+          echo "Resolved RC tag $tag (existing=$existing, push_tag=$PUSH_TAG)"
+        else
+          echo "No RC tag required."
+        fi
+
+        echo "tag=$tag" >> "$GITHUB_OUTPUT"
+        echo "existing=$existing" >> "$GITHUB_OUTPUT"
+        echo "created=$created" >> "$GITHUB_OUTPUT"

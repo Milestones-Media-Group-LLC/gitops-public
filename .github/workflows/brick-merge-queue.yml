@@ -1,0 +1,143 @@
+name: "Brick: FIFO Merge Queue & Rebaser"
+
+on:
+  workflow_call:
+    inputs:
+      base_branch:
+        description: "Default base branch to reconcile"
+        required: false
+        type: string
+        default: "integration"
+      allowed_base_refs:
+        description: "Comma-separated base branches managed by the FIFO queue"
+        required: false
+        type: string
+        default: "integration,main"
+      required_checks:
+        description: "Optional comma-separated required check names (empty = match any failing check)"
+        required: false
+        type: string
+        default: ""
+      pr_number:
+        description: "Optional specific PR number to rebase (for workflow_dispatch forwarding)"
+        required: false
+        type: string
+        default: ""
+      auto_rebase_mode:
+        description: "Auto-rebase scope for non-queued PRs on trunk push (labeled-and-bots | queue-only | all-ready)"
+        required: false
+        type: string
+        default: "labeled-and-bots"
+      auto_rebase_label:
+        description: "Label opting non-bot PRs into automatic rebase on trunk pushes"
+        required: false
+        type: string
+        default: "autorebase"
+      max_auto_rebases:
+        description: "Maximum number of non-queued PRs to auto-rebase per trunk push"
+        required: false
+        type: string
+        default: "5"
+      auto_arm_mode:
+        description: "Auto-arm GitHub Auto-Merge on PR open/reopen/ready_for_review (off | bots-only | all-ready)"
+        required: false
+        type: string
+        default: "off"
+      auto_arm_bases:
+        description: "Comma-separated base branches eligible for automatic auto-merge arming"
+        required: false
+        type: string
+        default: "integration"
+      auto_arm_merge_method:
+        description: "Merge method to arm when auto_arm_mode enables Auto-Merge (REBASE | MERGE | SQUASH)"
+        required: false
+        type: string
+        default: "REBASE"
+      auto_arm_skip_labels:
+        description: "Comma-separated labels that opt a PR out of automatic Auto-Merge arming"
+        required: false
+        type: string
+        default: "do-not-merge,hold,manual-merge"
+    secrets:
+      MONOREPO_SYNC_APP_ID:
+        required: false
+      MONOREPO_SYNC_APP_PRIVATE_KEY:
+        required: false
+      MERGE_QUEUE_APP_ID:
+        required: false
+      MERGE_QUEUE_APP_PRIVATE_KEY:
+        required: false
+      MONOREPO_SYNC_TOKEN:
+        required: false
+      MERGE_QUEUE_TOKEN:
+        required: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+  checks: read
+  statuses: read
+
+jobs:
+  merge-queue:
+    name: "FIFO Auto-Merge Queue & Rebaser"
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: "Mint scoped sync/queue token"
+        id: tok
+        uses: Milestones-Media-Group-LLC/gitops-public/actions/mint-sync-token@main
+        with:
+          merge_queue_app_id: ${{ secrets.MERGE_QUEUE_APP_ID }}
+          merge_queue_app_private_key: ${{ secrets.MERGE_QUEUE_APP_PRIVATE_KEY }}
+          monorepo_sync_app_id: ${{ secrets.MONOREPO_SYNC_APP_ID }}
+          monorepo_sync_app_private_key: ${{ secrets.MONOREPO_SYNC_APP_PRIVATE_KEY }}
+          merge_queue_token: ${{ secrets.MERGE_QUEUE_TOKEN }}
+          monorepo_sync_token: ${{ secrets.MONOREPO_SYNC_TOKEN }}
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+
+      - name: "Checkout caller repository with full history"
+        uses: actions/checkout@v4
+        with:
+          token: ${{ steps.tok.outputs.token }}
+          fetch-depth: 0
+          ref: ${{ (github.event_name == 'pull_request' && github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository) && github.event.pull_request.head.ref || github.event.repository.default_branch }}
+
+      - name: "Run FIFO merge_queue.js"
+        if: inputs.pr_number == ''
+        uses: Milestones-Media-Group-LLC/gitops-public/actions/merge-queue@main
+        with:
+          github_token: ${{ steps.tok.outputs.token }}
+          base_branch: ${{ inputs.base_branch }}
+          allowed_base_refs: ${{ inputs.allowed_base_refs }}
+          required_checks: ${{ inputs.required_checks }}
+          auto_rebase_mode: ${{ inputs.auto_rebase_mode }}
+          auto_rebase_label: ${{ inputs.auto_rebase_label }}
+          max_auto_rebases: ${{ inputs.max_auto_rebases }}
+          auto_arm_mode: ${{ inputs.auto_arm_mode }}
+          auto_arm_bases: ${{ inputs.auto_arm_bases }}
+          auto_arm_merge_method: ${{ inputs.auto_arm_merge_method }}
+          auto_arm_skip_labels: ${{ inputs.auto_arm_skip_labels }}
+          token_source: ${{ steps.tok.outputs.token_source }}
+
+      - name: "Rebase explicitly requested PR (workflow_dispatch)"
+        if: inputs.pr_number != ''
+        uses: Milestones-Media-Group-LLC/gitops-public/actions/merge-queue@main
+        with:
+          github_token: ${{ steps.tok.outputs.token }}
+          base_branch: ${{ inputs.base_branch }}
+          allowed_base_refs: ${{ inputs.allowed_base_refs }}
+          required_checks: ${{ inputs.required_checks }}
+          pr_number: ${{ inputs.pr_number }}
+          auto_rebase_mode: ${{ inputs.auto_rebase_mode }}
+          auto_rebase_label: ${{ inputs.auto_rebase_label }}
+          max_auto_rebases: ${{ inputs.max_auto_rebases }}
+          auto_arm_mode: ${{ inputs.auto_arm_mode }}
+          auto_arm_bases: ${{ inputs.auto_arm_bases }}
+          auto_arm_merge_method: ${{ inputs.auto_arm_merge_method }}
+          auto_arm_skip_labels: ${{ inputs.auto_arm_skip_labels }}
+          token_source: ${{ steps.tok.outputs.token_source }}

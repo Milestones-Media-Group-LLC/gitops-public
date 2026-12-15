@@ -1,0 +1,80 @@
+name: "CI"
+
+on:
+  pull_request:
+    branches: [main, integration]
+  push:
+    branches: [main, integration]
+  workflow_dispatch:
+
+concurrency:
+  group: gitops-public-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  js-tests:
+    name: "Node.js Unit Tests"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: "Run Node.js test suite"
+        run: node --test tests/js/*.test.js
+
+  py-tests:
+    name: "Python Unit Tests"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: "Install PyYAML"
+        run: pip install pyyaml
+      - name: "Run Python unit test suite"
+        run: python3 -m unittest discover -s tests/py -p "test_*.py" -v
+
+  sh-tests:
+    name: "Shell & CLI Tests"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: "Run shell syntax and configure_github.sh tests"
+        run: bash tests/sh/test_scripts.sh
+
+  version-check:
+    name: "Verify VERSION SemVer"
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: ./actions/verify-versions
+        with:
+          root: "."
+
+  ci-gate:
+    name: "All Quality Gates Passed"
+    if: always()
+    needs: [js-tests, py-tests, sh-tests, version-check]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: ./actions/ci-gate
+        with:
+          results_json: ${{ toJSON(needs) }}
+          allow_skipped: "false"

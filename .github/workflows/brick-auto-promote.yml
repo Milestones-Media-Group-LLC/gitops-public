@@ -1,0 +1,114 @@
+name: "Brick: Auto-Promote Integration to Main"
+
+on:
+  workflow_call:
+    inputs:
+      source_branch:
+        description: "Source integration branch to promote"
+        required: false
+        type: string
+        default: "integration"
+      target_branch:
+        description: "Target release branch to promote into"
+        required: false
+        type: string
+        default: "main"
+      promotion_branch:
+        description: "Ephemeral promotion branch name matching {user}/promote/{slug}"
+        required: false
+        type: string
+        default: "ci-bot/promote/integration"
+      target_sha:
+        description: "Expected tip SHA of source_branch (empty resolves origin/source_branch)"
+        required: false
+        type: string
+        default: ""
+      merge_method:
+        description: "GitHub Auto-Merge method (MERGE, SQUASH, or REBASE)"
+        required: false
+        type: string
+        default: "MERGE"
+      auto_merge:
+        description: "Enable GitHub Auto-Merge on the promotion PR"
+        required: false
+        type: boolean
+        default: true
+    outputs:
+      action:
+        description: "Promotion outcome action"
+        value: ${{ jobs.auto-promote.outputs.action }}
+      pr_number:
+        description: "Promotion pull request number"
+        value: ${{ jobs.auto-promote.outputs.pr_number }}
+      pr_url:
+        description: "Promotion pull request URL"
+        value: ${{ jobs.auto-promote.outputs.pr_url }}
+      sha:
+        description: "Evaluated source commit SHA"
+        value: ${{ jobs.auto-promote.outputs.sha }}
+      auto_merge_armed:
+        description: "Whether GitHub Auto-Merge is armed or already merged"
+        value: ${{ jobs.auto-promote.outputs.auto_merge_armed }}
+    secrets:
+      MONOREPO_SYNC_APP_ID:
+        required: false
+      MONOREPO_SYNC_APP_PRIVATE_KEY:
+        required: false
+      MERGE_QUEUE_APP_ID:
+        required: false
+      MERGE_QUEUE_APP_PRIVATE_KEY:
+        required: false
+      MONOREPO_SYNC_TOKEN:
+        required: false
+      MERGE_QUEUE_TOKEN:
+        required: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  auto-promote:
+    name: "Auto-Promote Integration to Main"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      action: ${{ steps.promote.outputs.action }}
+      pr_number: ${{ steps.promote.outputs.pr_number }}
+      pr_url: ${{ steps.promote.outputs.pr_url }}
+      sha: ${{ steps.promote.outputs.sha }}
+      auto_merge_armed: ${{ steps.promote.outputs.auto_merge_armed }}
+    steps:
+      - name: "Mint scoped promotion token"
+        id: tok
+        uses: Milestones-Media-Group-LLC/gitops-public/actions/mint-sync-token@main
+        with:
+          merge_queue_app_id: ${{ secrets.MERGE_QUEUE_APP_ID }}
+          merge_queue_app_private_key: ${{ secrets.MERGE_QUEUE_APP_PRIVATE_KEY }}
+          monorepo_sync_app_id: ${{ secrets.MONOREPO_SYNC_APP_ID }}
+          monorepo_sync_app_private_key: ${{ secrets.MONOREPO_SYNC_APP_PRIVATE_KEY }}
+          merge_queue_token: ${{ secrets.MERGE_QUEUE_TOKEN }}
+          monorepo_sync_token: ${{ secrets.MONOREPO_SYNC_TOKEN }}
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+
+      - name: "Checkout caller repository with full history"
+        uses: actions/checkout@v4
+        with:
+          token: ${{ steps.tok.outputs.token }}
+          fetch-depth: 0
+          ref: ${{ inputs.source_branch }}
+
+      - name: "Run auto_promote.js promoteIntegration"
+        id: promote
+        uses: Milestones-Media-Group-LLC/gitops-public/actions/auto-promote@main
+        with:
+          github_token: ${{ steps.tok.outputs.token }}
+          source_branch: ${{ inputs.source_branch }}
+          target_branch: ${{ inputs.target_branch }}
+          promotion_branch: ${{ inputs.promotion_branch }}
+          target_sha: ${{ inputs.target_sha }}
+          merge_method: ${{ inputs.merge_method }}
+          auto_merge: ${{ inputs.auto_merge && 'true' || 'false' }}
+          token_source: ${{ steps.tok.outputs.token_source }}

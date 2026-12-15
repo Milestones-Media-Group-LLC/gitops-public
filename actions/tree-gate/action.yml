@@ -1,0 +1,58 @@
+name: "Tree Gate"
+description: "Skips repeat heavy CI for an already-verified git tree via marker refs (scripts/js/tree_gate.js). Disabled by default: with enabled != 'true' it always reports hit=false so heavy jobs run."
+
+inputs:
+  mode:
+    description: "check (default) or record. Record only after the heavy suite passed on this tree."
+    required: false
+    default: "check"
+  name:
+    description: "Gate name, e.g. ci-heavy. Alphanumerics, dot, dash, underscore."
+    required: true
+  rev:
+    description: "Revision whose tree is gated"
+    required: false
+    default: "HEAD"
+  remote:
+    description: "Remote holding marker refs"
+    required: false
+    default: "origin"
+  prefix:
+    description: "Ref prefix holding tree markers (e.g. refs/gitops/gate or refs/mmg/gate)"
+    required: false
+    default: "refs/gitops/gate"
+  enabled:
+    description: "Must be exactly 'true' to honor markers. Default 'false' (never skips, never writes markers)."
+    required: false
+    default: "false"
+
+outputs:
+  hit:
+    description: "'true' if this tree already passed the named gate (always 'false' when disabled or lookup fails)"
+    value: ${{ steps.gate.outputs.hit }}
+  tree:
+    description: "Tree sha of rev"
+    value: ${{ steps.gate.outputs.tree }}
+
+runs:
+  using: "composite"
+  steps:
+    - id: gate
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        GATE_MODE: ${{ inputs.mode }}
+        GATE_NAME: ${{ inputs.name }}
+        GATE_REV: ${{ inputs.rev }}
+        GATE_REMOTE: ${{ inputs.remote }}
+        GATE_PREFIX: ${{ inputs.prefix }}
+        GATE_ENABLED: ${{ inputs.enabled }}
+      run: |
+        set -euo pipefail
+        if [ "$GATE_ENABLED" != "true" ]; then
+          echo "Tree gate disabled; heavy jobs will run."
+          echo "hit=false" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        case "$GATE_MODE" in check|record) ;; *) echo "invalid mode" >&2; exit 2;; esac
+        node "$ACTION_PATH/../../scripts/js/tree_gate.js" "$GATE_MODE" --name "$GATE_NAME" --rev "$GATE_REV" --remote "$GATE_REMOTE" --prefix "$GATE_PREFIX"

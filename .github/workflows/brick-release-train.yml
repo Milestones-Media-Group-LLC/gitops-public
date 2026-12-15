@@ -1,0 +1,137 @@
+name: "Brick: Release Train"
+
+on:
+  workflow_call:
+    inputs:
+      enabled:
+        description: "Automatic (push/schedule) cuts allowed; pass vars.RC_TRAIN_ENABLED == 'true'"
+        required: false
+        type: boolean
+        default: false
+      size:
+        description: "Pending-commit threshold that cuts a train"
+        required: false
+        type: number
+        default: 5
+      force:
+        description: "Cut now if at least one commit is pending (manual override)"
+        required: false
+        type: boolean
+        default: false
+      source_branch:
+        description: "Branch accumulating merges"
+        required: false
+        type: string
+        default: "integration"
+      target_branch:
+        description: "Branch the train promotes into"
+        required: false
+        type: string
+        default: "main"
+      dispatch_workflow:
+        description: "Workflow filename in the caller repo that hardens, promotes and tags"
+        required: true
+        type: string
+      dispatch_input:
+        description: "Boolean input name on that workflow that enables promotion; empty dispatches with no input"
+        required: false
+        type: string
+        default: "promote"
+      require_ci_workflow:
+        description: "Workflow filename that must have a successful push run on the source tip before a cut (empty skips)"
+        required: false
+        type: string
+        default: ""
+      hold_label:
+        description: "Open PR label that blocks automatic cuts"
+        required: false
+        type: string
+        default: "train:hold"
+    outputs:
+      cut:
+        description: "'true' if the target workflow was dispatched"
+        value: ${{ jobs.train.outputs.cut }}
+      pending:
+        description: "Commits pending on source_branch"
+        value: ${{ jobs.train.outputs.pending }}
+
+permissions:
+  contents: read
+  actions: write
+  pull-requests: read
+
+jobs:
+  train:
+    name: "Decide and Cut Train"
+    if: github.event_name == 'workflow_dispatch' || inputs.enabled
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      cut: ${{ steps.decide.outputs.cut }}
+      pending: ${{ steps.count.outputs.pending }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_branch }}
+          fetch-depth: 0
+
+      - name: "Count pending commits"
+        id: count
+        env:
+          SRC: ${{ inputs.source_branch }}
+          DST: ${{ inputs.target_branch }}
+        run: |
+          git fetch origin "$DST:refs/remotes/origin/$DST"
+          echo "pending=$(git rev-list --count "origin/$DST..origin/$SRC")" >> "$GITHUB_OUTPUT"
+
+      - name: "Check hold label"
+        id: hold
+        if: github.event_name != 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LABEL: ${{ inputs.hold_label }}
+        run: echo "holds=$(gh pr list --state open --label "$LABEL" --json number --jq length)" >> "$GITHUB_OUTPUT"
+
+      - name: "Require green source tip"
+        id: green
+        if: inputs.require_ci_workflow != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WF: ${{ inputs.require_ci_workflow }}
+          SRC: ${{ inputs.source_branch }}
+        run: |
+          sha=$(git rev-parse "origin/$SRC")
+          n=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/$WF/runs" \
+            -f branch="$SRC" -f event=push -f head_sha="$sha" -f status=success --jq '.total_count')
+          echo "green=$([ "$n" -ge 1 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+      - name: "Decide"
+        id: decide
+        env:
+          GREEN: ${{ steps.green.outputs.green || 'true' }}
+          PENDING: ${{ steps.count.outputs.pending }}
+          SIZE: ${{ inputs.size }}
+          HOLDS: ${{ steps.hold.outputs.holds || '0' }}
+          EVENT: ${{ github.event_name }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          cut=false; why="below threshold"
+          if [ "$PENDING" -eq 0 ]; then why="nothing pending"
+          elif [ "$GREEN" != "true" ]; then why="source tip has no successful CI push run"
+          elif [ "$HOLDS" -gt 0 ]; then why="held by label"
+          elif [ "$EVENT" = "workflow_dispatch" ] && [ "$FORCE" = "true" ]; then cut=true; why="forced"
+          elif [ "$EVENT" = "schedule" ]; then cut=true; why="scheduled timer"
+          elif [ "$PENDING" -ge "$SIZE" ]; then cut=true; why="size threshold reached"
+          fi
+          echo "cut=$cut" >> "$GITHUB_OUTPUT"
+          echo "### Release train: cut=$cut ($why); pending=$PENDING size=$SIZE" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: "Dispatch hardening and promotion"
+        if: steps.decide.outputs.cut == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WF: ${{ inputs.dispatch_workflow }}
+          SRC: ${{ inputs.source_branch }}
+          KEY: ${{ inputs.dispatch_input }}
+        run: |
+          if [ -n "$KEY" ]; then gh workflow run "$WF" --ref "$SRC" -f "$KEY=true"; else gh workflow run "$WF" --ref "$SRC"; fi

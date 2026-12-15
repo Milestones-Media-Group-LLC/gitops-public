@@ -1,0 +1,19 @@
+name: "PR Branch Promotion Policy Guard"
+
+# Composes directly from gitops-public brick-pr-policy.yml.
+# Alternative (step-level customization): use `actions/pr-policy@main`
+# or run `mmg-pr-policy --event-path "$GITHUB_EVENT_PATH"` inside `ci-gitops`.
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+    branches: [integration, main]
+
+concurrency:
+  group: pr-policy-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pr-policy:
+    uses: Milestones-Media-Group-LLC/gitops-public/.github/workflows/brick-pr-policy.yml@main
+    secrets: inherit

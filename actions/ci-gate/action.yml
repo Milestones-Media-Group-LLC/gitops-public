@@ -1,0 +1,28 @@
+name: "CI Quality Gate Aggregator"
+description: "Evaluates upstream CI job results fail-closed via gitops scripts/js/ci_gate.js."
+
+inputs:
+  results_json:
+    description: "JSON string from toJSON(needs) or toJSON(needs.*.result)"
+    required: true
+  allow_skipped:
+    description: "If 'true', permit skipped upstream jobs (e.g. path-filtered suites)"
+    required: false
+    default: "true"
+
+runs:
+  using: "composite"
+  steps:
+    - name: "Evaluate CI quality gate results"
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        GATE_RESULTS: ${{ inputs.results_json }}
+        ALLOW_SKIPPED: ${{ inputs.allow_skipped }}
+      run: |
+        set -euo pipefail
+        args=()
+        if [ "$ALLOW_SKIPPED" != "true" ]; then
+          args+=(--no-allow-skipped)
+        fi
+        node "$ACTION_PATH/../../scripts/js/ci_gate.js" "${args[@]}"

@@ -1,0 +1,100 @@
+name: "Mint GitOps / Sync Token"
+description: "Detects Merge Queue or Monorepo Sync GitHub App / PAT credentials and mints an installation token with fallback to GITHUB_TOKEN."
+
+inputs:
+  merge_queue_app_id:
+    description: "Optional GitHub App ID dedicated to merge queue operations"
+    required: false
+    default: ""
+  merge_queue_app_private_key:
+    description: "Optional GitHub App private key dedicated to merge queue operations"
+    required: false
+    default: ""
+  monorepo_sync_app_id:
+    description: "Optional org-level MMG sync GitHub App ID"
+    required: false
+    default: ""
+  monorepo_sync_app_private_key:
+    description: "Optional org-level MMG sync GitHub App private key"
+    required: false
+    default: ""
+  merge_queue_token:
+    description: "Optional PAT fallback for merge queue operations"
+    required: false
+    default: ""
+  monorepo_sync_token:
+    description: "Optional PAT fallback for cross-repo sync operations"
+    required: false
+    default: ""
+  github_token:
+    description: "Default GITHUB_TOKEN fallback"
+    required: false
+    default: "${{ github.token }}"
+  owner:
+    description: "GitHub organization/owner for App token installation lookup"
+    required: false
+    default: "${{ github.repository_owner }}"
+  repositories:
+    description: "Optional comma-separated repository names to scope the App token to"
+    required: false
+    default: ""
+
+outputs:
+  token:
+    description: "Resolved GitHub token (App installation token, PAT, or default GITHUB_TOKEN)"
+    value: ${{ steps.mq_app.outputs.token || steps.sync_app.outputs.token || inputs.merge_queue_token || inputs.monorepo_sync_token || inputs.github_token }}
+  token_source:
+    description: "Credential tier used (github-app | pat | github-token)"
+    value: ${{ steps.detect.outputs.token_source }}
+  cred_mode:
+    description: "Detailed credential mode (mq_app | sync_app | pat | none)"
+    value: ${{ steps.detect.outputs.cred_mode }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: "Detect configured sync/queue credentials"
+      id: detect
+      shell: bash
+      env:
+        HAS_MQ_APP_ID: ${{ inputs.merge_queue_app_id != '' }}
+        HAS_MQ_APP_KEY: ${{ inputs.merge_queue_app_private_key != '' }}
+        HAS_SYNC_APP_ID: ${{ inputs.monorepo_sync_app_id != '' }}
+        HAS_SYNC_APP_KEY: ${{ inputs.monorepo_sync_app_private_key != '' }}
+        HAS_MQ_PAT: ${{ inputs.merge_queue_token != '' }}
+        HAS_SYNC_PAT: ${{ inputs.monorepo_sync_token != '' }}
+      run: |
+        set -euo pipefail
+        if [ "$HAS_MQ_APP_ID" = "true" ] && [ "$HAS_MQ_APP_KEY" = "true" ]; then
+          echo "cred_mode=mq_app" >> "$GITHUB_OUTPUT"
+          echo "token_source=github-app" >> "$GITHUB_OUTPUT"
+        elif [ "$HAS_SYNC_APP_ID" = "true" ] && [ "$HAS_SYNC_APP_KEY" = "true" ]; then
+          echo "cred_mode=sync_app" >> "$GITHUB_OUTPUT"
+          echo "token_source=github-app" >> "$GITHUB_OUTPUT"
+        elif [ "$HAS_MQ_PAT" = "true" ] || [ "$HAS_SYNC_PAT" = "true" ]; then
+          echo "cred_mode=pat" >> "$GITHUB_OUTPUT"
+          echo "token_source=pat" >> "$GITHUB_OUTPUT"
+        else
+          echo "cred_mode=none" >> "$GITHUB_OUTPUT"
+          echo "token_source=github-token" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: "Mint GitHub App token (MERGE_QUEUE_APP_*)"
+      id: mq_app
+      if: steps.detect.outputs.cred_mode == 'mq_app'
+      uses: actions/create-github-app-token@v2
+      with:
+        app-id: ${{ inputs.merge_queue_app_id }}
+        private-key: ${{ inputs.merge_queue_app_private_key }}
+        owner: ${{ inputs.owner }}
+        repositories: ${{ inputs.repositories }}
+
+    - name: "Mint GitHub App token (MONOREPO_SYNC_APP_*)"
+      id: sync_app
+      if: steps.detect.outputs.cred_mode == 'sync_app'
+      uses: actions/create-github-app-token@v2
+      with:
+        app-id: ${{ inputs.monorepo_sync_app_id }}
+        private-key: ${{ inputs.monorepo_sync_app_private_key }}
+        owner: ${{ inputs.owner }}
+        repositories: ${{ inputs.repositories }}

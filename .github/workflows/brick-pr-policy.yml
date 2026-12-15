@@ -1,0 +1,24 @@
+name: "Brick: PR Branch Promotion Policy"
+
+on:
+  workflow_call:
+    inputs:
+      allow_fork_branches:
+        description: "Allow contributor branch names from external forks targeting integration"
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  enforce-branch-policy:
+    name: "Validate PR Promotion Source"
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: "Evaluate PR branch policy"
+        uses: Milestones-Media-Group-LLC/gitops-public/actions/pr-policy@main
+        with:
+          allow_fork_branches: ${{ inputs.allow_fork_branches && 'true' || 'false' }}

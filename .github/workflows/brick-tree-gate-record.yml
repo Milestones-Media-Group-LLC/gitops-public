@@ -1,0 +1,50 @@
+name: "Brick: Tree Gate (Record)"
+
+# Records <prefix>/<name>/<tree-sha> marker ref after heavy CI passes. Skips external fork PRs.
+on:
+  workflow_call:
+    inputs:
+      name:
+        description: "Gate name, e.g. ci-heavy"
+        required: true
+        type: string
+      enabled:
+        description: "Set to vars.LAYERED_CI == 'true' to record tree markers"
+        required: false
+        type: boolean
+        default: false
+      rev:
+        description: "Revision whose tree is recorded"
+        required: false
+        type: string
+        default: "HEAD"
+      remote:
+        description: "Remote holding marker refs"
+        required: false
+        type: string
+        default: "origin"
+      prefix:
+        description: "Ref prefix holding tree markers (e.g. refs/gitops/gate)"
+        required: false
+        type: string
+        default: "refs/gitops/gate"
+
+permissions:
+  contents: write
+
+jobs:
+  record:
+    name: "Record Verified Tree"
+    if: inputs.enabled && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Milestones-Media-Group-LLC/gitops-public/actions/tree-gate@main
+        with:
+          mode: record
+          name: ${{ inputs.name }}
+          rev: ${{ inputs.rev }}
+          remote: ${{ inputs.remote }}
+          prefix: ${{ inputs.prefix }}
+          enabled: 'true'

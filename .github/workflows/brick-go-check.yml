@@ -1,0 +1,74 @@
+name: "Brick: Go Module Check"
+
+on:
+  workflow_call:
+    inputs:
+      working_directory:
+        description: "Directory containing go.mod"
+        required: false
+        type: string
+        default: "."
+      go_version:
+        description: "Go version to install via actions/setup-go"
+        required: false
+        type: string
+        default: "1.26"
+      packages:
+        description: "Go package pattern to test"
+        required: false
+        type: string
+        default: "./..."
+      race:
+        description: "Run go test with -race"
+        required: false
+        type: boolean
+        default: true
+      run_vet:
+        description: "Run go vet before tests"
+        required: false
+        type: boolean
+        default: true
+      build_cmd:
+        description: "Optional build verification command inside working_directory"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  go-check:
+    name: "Go Vet, Test & Build"
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.working_directory }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ inputs.go_version }}
+          cache-dependency-path: ${{ inputs.working_directory }}/go.sum
+
+      - name: "Run go vet"
+        if: inputs.run_vet
+        run: go vet ./...
+
+      - name: "Run go test"
+        env:
+          PACKAGES: ${{ inputs.packages }}
+          RACE_FLAG: ${{ inputs.race && '-race' || '' }}
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC2086
+          go test $RACE_FLAG -count=1 $PACKAGES
+
+      - name: "Run custom Go build verification"
+        if: inputs.build_cmd != ''
+        env:
+          BUILD_CMD: ${{ inputs.build_cmd }}
+        run: bash -euo pipefail -c "$BUILD_CMD"

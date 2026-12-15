@@ -1,0 +1,25 @@
+name: "Artifact Manifest"
+description: "Build-once manifest (scripts/js/artifact_manifest.js): write, validate, or print a retag plan for digest-pinned artifacts. Never rebuilds; promote-plan only prints operations."
+
+inputs:
+  command:
+    description: "write | validate | promote-plan | verify-assets"
+    required: true
+  args:
+    description: "Extra CLI arguments, whitespace separated (see scripts/js/artifact_manifest.js usage)"
+    required: false
+    default: ""
+
+runs:
+  using: "composite"
+  steps:
+    - shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        CMD: ${{ inputs.command }}
+        EXTRA: ${{ inputs.args }}
+      run: |
+        set -euo pipefail
+        case "$CMD" in write|validate|promote-plan|verify-assets) ;; *) echo "invalid command" >&2; exit 2;; esac
+        read -r -a extra <<< "$EXTRA"
+        node "$ACTION_PATH/../../scripts/js/artifact_manifest.js" "$CMD" "${extra[@]}"
