@@ -200,19 +200,27 @@ test('CLI fetches CODEOWNERS and reviews from GitHub REST API', async () => {
     })
   );
 
+  const childEnv = {
+    PATH: process.env.PATH || '',
+    HOME: process.env.HOME || os.tmpdir(),
+  };
+  const commonArgs = [
+    SCRIPT,
+    '--event-path',
+    eventPath,
+    '--repo',
+    REPO,
+    '--api-url',
+    apiUrl,
+    '--exempt-authors',
+    'jlambright',
+  ];
+
   try {
     // 1. Teammate without review -> exit 1
     let failed = false;
     try {
-      await execFileAsync(process.execPath, [
-        SCRIPT,
-        '--event-path',
-        eventPath,
-        '--api-url',
-        apiUrl,
-        '--exempt-authors',
-        'jlambright',
-      ]);
+      await execFileAsync(process.execPath, commonArgs, { env: childEnv });
     } catch (err) {
       failed = err.code === 1 && err.stderr.includes('MAINTAINER_REVIEW_REQUIRED');
     }
@@ -220,29 +228,13 @@ test('CLI fetches CODEOWNERS and reviews from GitHub REST API', async () => {
 
     // 2. Maintainer submits approval at SHA_2 -> exit 0
     activeReviews = [{ user: { login: 'jlambright' }, state: 'APPROVED', commit_id: SHA_2 }];
-    const { stdout: passOut } = await execFileAsync(process.execPath, [
-      SCRIPT,
-      '--event-path',
-      eventPath,
-      '--api-url',
-      apiUrl,
-      '--exempt-authors',
-      'jlambright',
-    ]);
+    const { stdout: passOut } = await execFileAsync(process.execPath, commonArgs, { env: childEnv });
     assert.match(passOut, /APPROVED_BY_MAINTAINER/);
 
     // 3. Exempt author -> exit 0 even with zero reviews
     activePrAuthor = 'jlambright';
     activeReviews = [];
-    const { stdout: exemptOut } = await execFileAsync(process.execPath, [
-      SCRIPT,
-      '--event-path',
-      eventPath,
-      '--api-url',
-      apiUrl,
-      '--exempt-authors',
-      'jlambright',
-    ]);
+    const { stdout: exemptOut } = await execFileAsync(process.execPath, commonArgs, { env: childEnv });
     assert.match(exemptOut, /EXEMPT_AUTHOR/);
   } finally {
     server.close();
