@@ -2,18 +2,28 @@ name: "PR Branch Promotion Policy Guard"
 
 # Composes directly from gitops-public brick-pr-policy.yml.
 # Alternative (step-level customization): use `actions/pr-policy@main`
-# or run `mmg-pr-policy --event-path "$GITHUB_EVENT_PATH"` inside `ci-gitops`.
+# and `actions/review-policy@main`.
 
 on:
   pull_request:
     types: [opened, reopened, synchronize, ready_for_review]
     branches: [integration, main]
+  pull_request_review:
+    types: [submitted, dismissed]
 
 concurrency:
   group: pr-policy-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+  pull-requests: read
+
 jobs:
-  pr-policy:
+  enforce-branch-policy:
     uses: Milestones-Media-Group-LLC/gitops-public/.github/workflows/brick-pr-policy.yml@main
+    with:
+      allow_fork_branches: true
+      require_maintainer_review: true
+      exempt_authors: "jlambright"
     secrets: inherit

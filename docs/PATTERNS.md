@@ -28,6 +28,7 @@ A catalog of the core delivery patterns implemented in `gitops-public`, why each
   - Rejects `main` / `master` / `integration` backmerges from within the repository (`BACKMERGE_FORBIDDEN`).
   - Rejects spoofed automation prefixes (`dependabot/`, `renovate/`, `ci-bot/`, etc.) from external forks.
   - Allows external fork contributor branch names when `allow_fork_branches: true` (the default in `brick-pr-policy.yml`), while continuing to enforce `{user}/{type}/{slug}` on same-repository branches.
+  - Supports **conditional maintainer review** (`require_maintainer_review: true` via `actions/review-policy` + `pull_request_review` triggers): when enabled alongside native `required_approving_review_count: 0` on `integration`, PRs opened by `exempt_authors` (e.g., repository maintainers landing via Auto-Merge) pass once CI is green, while teammate or external PRs fail closed until a non-author `CODEOWNER` submits a formal `APPROVED` review on the current head commit SHA. Native `main` protection continues to require CODEOWNER review on promotions.
 
 ---
 
