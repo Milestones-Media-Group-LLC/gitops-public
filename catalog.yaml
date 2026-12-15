@@ -37,6 +37,11 @@ actions:
     description: "Computes and optionally tags the next vX.Y.Z-rc.N release candidate on main via scripts/py/release_tagger.py."
     use_when: "Automating SemVer release-candidate tagging on production trunk merges."
 
+  - id: review-policy
+    path: actions/review-policy/action.yml
+    description: "Enforces conditional maintainer head-SHA approvals unless PR author is in exempt_authors via scripts/js/review_policy.js."
+    use_when: "Allowing exempt maintainers to auto-merge on integration while requiring CODEOWNER approval for teammates and external PRs."
+
   - id: tree-gate
     path: actions/tree-gate/action.yml
     description: "Skips duplicate heavy CI for an already-verified git tree via marker refs (scripts/js/tree_gate.js)."

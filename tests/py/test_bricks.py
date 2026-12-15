@@ -45,7 +45,7 @@ class GitopsPublicContractTests(unittest.TestCase):
 
     def test_composite_actions_and_script_refs(self) -> None:
         action_files = sorted((ROOT / "actions").glob("*/action.yml"))
-        self.assertEqual(len(action_files), 9)
+        self.assertEqual(len(action_files), 10)
         script_ref_re = re.compile(r"\.\./\.\./(scripts/[A-Za-z0-9_./-]+)")
 
         for path in action_files:

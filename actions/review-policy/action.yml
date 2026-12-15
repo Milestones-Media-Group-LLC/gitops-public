@@ -1,0 +1,50 @@
+name: "Conditional Maintainer Review Policy Guard"
+description: "Requires head-SHA approval from CODEOWNERS or configured approvers unless the PR author is in exempt_authors."
+
+inputs:
+  event_path:
+    description: "Path to GitHub pull_request / pull_request_review event JSON payload"
+    required: false
+    default: "${{ github.event_path }}"
+  exempt_authors:
+    description: "Comma-separated GitHub logins exempt from peer review"
+    required: false
+    default: ""
+  approvers:
+    description: "Comma-separated GitHub logins allowed to approve (defaults to base-branch CODEOWNERS)"
+    required: false
+    default: ""
+  target_branches:
+    description: "Comma-separated target base branches to enforce conditional review on"
+    required: false
+    default: "integration"
+  require_same_repo_for_exempt:
+    description: "Set to 'true' to require exempt author PRs to come from the same repository"
+    required: false
+    default: "true"
+  required_approvals:
+    description: "Minimum number of head-SHA approvals required from eligible approvers"
+    required: false
+    default: "1"
+  github_token:
+    description: "GitHub token with contents:read and pull-requests:read permissions"
+    required: false
+    default: "${{ github.token }}"
+
+runs:
+  using: "composite"
+  steps:
+    - name: "Run review_policy.js"
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        INPUT_EVENT_PATH: ${{ inputs.event_path }}
+        EXEMPT_AUTHORS: ${{ inputs.exempt_authors }}
+        APPROVERS: ${{ inputs.approvers }}
+        TARGET_BRANCHES: ${{ inputs.target_branches }}
+        REQUIRE_SAME_REPO_FOR_EXEMPT: ${{ inputs.require_same_repo_for_exempt }}
+        REQUIRED_APPROVALS: ${{ inputs.required_approvals }}
+        GITHUB_TOKEN: ${{ inputs.github_token }}
+      run: |
+        set -euo pipefail
+        node "$ACTION_PATH/../../scripts/js/review_policy.js" --event-path "$INPUT_EVENT_PATH"

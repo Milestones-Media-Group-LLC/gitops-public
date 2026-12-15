@@ -8,9 +8,30 @@ on:
         required: false
         type: boolean
         default: true
+      require_maintainer_review:
+        description: "Enforce conditional maintainer approval unless PR author is in exempt_authors"
+        required: false
+        type: boolean
+        default: false
+      exempt_authors:
+        description: "Comma-separated GitHub logins exempt from peer review on target_branches"
+        required: false
+        type: string
+        default: ""
+      approvers:
+        description: "Comma-separated approver logins (defaults to base-branch CODEOWNERS)"
+        required: false
+        type: string
+        default: ""
+      review_target_branches:
+        description: "Comma-separated base branches subject to conditional maintainer review"
+        required: false
+        type: string
+        default: "integration"
 
 permissions:
   contents: read
+  pull-requests: read
 
 jobs:
   enforce-branch-policy:
@@ -22,3 +43,11 @@ jobs:
         uses: Milestones-Media-Group-LLC/gitops-public/actions/pr-policy@main
         with:
           allow_fork_branches: ${{ inputs.allow_fork_branches && 'true' || 'false' }}
+
+      - name: "Evaluate conditional maintainer review policy"
+        if: ${{ inputs.require_maintainer_review }}
+        uses: Milestones-Media-Group-LLC/gitops-public/actions/review-policy@main
+        with:
+          exempt_authors: ${{ inputs.exempt_authors }}
+          approvers: ${{ inputs.approvers }}
+          target_branches: ${{ inputs.review_target_branches }}
