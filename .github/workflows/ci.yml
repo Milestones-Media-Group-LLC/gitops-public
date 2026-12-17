@@ -3,12 +3,14 @@ name: "CI"
 on:
   pull_request:
     branches: [main, integration]
+  merge_group:
+    types: [checks_requested]
   push:
     branches: [main, integration]
   workflow_dispatch:
 
 concurrency:
-  group: gitops-public-ci-${{ github.event.pull_request.number || github.ref }}
+  group: gitops-public-ci-${{ github.event.pull_request.number || github.event.merge_group.head_ref || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:

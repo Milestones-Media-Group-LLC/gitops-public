@@ -252,3 +252,14 @@ test('allowForkBranches permits contributor branches from external forks into in
   assert.equal(forkMain.code, 'MAIN_FORK_FORBIDDEN');
 });
 
+
+test('merge_group event payload exits 0 without PR metadata', () => {
+  const { spawnSync } = require('node:child_process');
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'mg-')), 'event.json');
+  fs.writeFileSync(f, JSON.stringify({ merge_group: { head_ref: 'refs/heads/gh-readonly-queue/integration/pr-1-abc' } }));
+  const r = spawnSync('node', [path.join(__dirname, '../../scripts/js/pr_policy.js'), '--event-path', f]);
+  assert.equal(r.status, 0);
+});
