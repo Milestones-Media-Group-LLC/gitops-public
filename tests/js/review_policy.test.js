@@ -241,3 +241,32 @@ test('CLI fetches CODEOWNERS and reviews from GitHub REST API', async () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('same-repo GitHub App [bot] login in exemptAuthors passes while fork spoof fails closed', () => {
+  const sameRepo = evaluateReviewPolicy({
+    prAuthor: 'mmg-monorepo-manager[bot]',
+    baseRef: 'integration',
+    headSha: SHA_1,
+    headRepo: REPO,
+    baseRepo: REPO,
+    exemptAuthors: ['jlambright', 'mmg-monorepo-manager[bot]'],
+    approvers: ['jlambright', 'freakachu'],
+    reviews: [],
+  });
+  assert.equal(sameRepo.ok, true);
+  assert.equal(sameRepo.code, 'EXEMPT_AUTHOR');
+
+  const forkSpoof = evaluateReviewPolicy({
+    prAuthor: 'mmg-monorepo-manager[bot]',
+    baseRef: 'integration',
+    headSha: SHA_1,
+    headRepo: 'some-fork/demo',
+    baseRepo: REPO,
+    exemptAuthors: ['jlambright', 'mmg-monorepo-manager[bot]'],
+    approvers: ['jlambright', 'freakachu'],
+    requireSameRepoForExempt: true,
+    reviews: [],
+  });
+  assert.equal(forkSpoof.ok, false);
+  assert.equal(forkSpoof.code, 'MAINTAINER_REVIEW_REQUIRED');
+});

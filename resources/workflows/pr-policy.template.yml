@@ -12,7 +12,7 @@ on:
     types: [submitted, dismissed]
 
 concurrency:
-  group: pr-policy-${{ github.event.pull_request.number }}
+  group: pr-policy-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -25,5 +25,5 @@ jobs:
     with:
       allow_fork_branches: true
       require_maintainer_review: true
-      exempt_authors: "jlambright"
+      exempt_authors: "jlambright,mmg-monorepo-manager[bot]"
     secrets: inherit
