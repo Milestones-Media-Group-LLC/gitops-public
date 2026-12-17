@@ -265,6 +265,9 @@ async function runFromGitHubEvent(opts) {
     throw new Error('Missing GitHub event JSON (--event-path or GITHUB_EVENT_PATH).');
   }
   const payload = JSON.parse(fs.readFileSync(opts.eventPath, 'utf8'));
+  if (payload.merge_group && !payload.pull_request) {
+    return { ok: true, code: 'MERGE_GROUP_SKIP', message: 'merge_group event: review already enforced before queue entry.' };
+  }
   const prPayload = payload.pull_request;
   if (!prPayload || !prPayload.number) {
     throw new Error('Event payload does not contain pull_request metadata.');

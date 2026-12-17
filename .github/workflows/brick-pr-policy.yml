@@ -39,13 +39,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      # merge_group events carry no pull_request payload; the PR was already
+      # validated before entering the native merge queue, so report success.
       - name: "Evaluate PR branch policy"
+        if: ${{ github.event_name != 'merge_group' }}
         uses: Milestones-Media-Group-LLC/gitops-public/actions/pr-policy@main
         with:
           allow_fork_branches: ${{ inputs.allow_fork_branches && 'true' || 'false' }}
 
       - name: "Evaluate conditional maintainer review policy"
-        if: ${{ inputs.require_maintainer_review }}
+        if: ${{ inputs.require_maintainer_review && github.event_name != 'merge_group' }}
         uses: Milestones-Media-Group-LLC/gitops-public/actions/review-policy@main
         with:
           exempt_authors: ${{ inputs.exempt_authors }}

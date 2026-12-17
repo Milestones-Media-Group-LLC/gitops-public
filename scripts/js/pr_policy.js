@@ -200,6 +200,7 @@ function parseCliArgs(argv) {
 
   if (opts.eventPath && fs.existsSync(opts.eventPath)) {
     const payload = JSON.parse(fs.readFileSync(opts.eventPath, 'utf8'));
+    if (payload.merge_group) opts.mergeGroup = true;
     const pr = payload.pull_request || {};
     if (!opts.baseRef) opts.baseRef = pr.base?.ref || '';
     if (!opts.headRef) opts.headRef = pr.head?.ref || '';
@@ -233,6 +234,10 @@ if (require.main === module) {
     const opts = parseCliArgs(process.argv.slice(2));
     if (opts.help) {
       printHelp();
+      process.exit(0);
+    }
+    if (opts.mergeGroup) {
+      console.log('merge_group event: PR already validated before queue entry.');
       process.exit(0);
     }
     const result = evaluatePrPolicy(opts);
