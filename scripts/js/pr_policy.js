@@ -4,16 +4,26 @@ const fs = require('fs');
 
 const DEFAULT_ALLOWED_TYPES = [
   'feature',
+  'feat',
   'fix',
+  'bugfix',
   'chore',
   'docs',
+  'doc',
   'refactor',
+  'ref',
   'test',
+  'tests',
   'perf',
   'ci',
   'build',
   'hotfix',
   'spike',
+  'release',
+  'rel',
+  'support',
+  'style',
+  'revert',
 ];
 
 const DEFAULT_AUTOMATED_PREFIXES = [
@@ -23,6 +33,7 @@ const DEFAULT_AUTOMATED_PREFIXES = [
   'ci-bot/',
   'snyk/',
   'codecov/',
+  'stitch/',
 ];
 
 const FORBIDDEN_BACKMERGE_HEADS = ['main', 'master', 'integration'];
@@ -44,6 +55,14 @@ function matchesStructuredBranch(headRef, allowedTypes) {
   const escapedTypes = allowedTypes.map(escapeRegExp).join('|');
   if (!escapedTypes) return false;
   const re = new RegExp(`^[A-Za-z0-9._-]+\\/(${escapedTypes})\\/[A-Za-z0-9._/-]+$`);
+  return re.test(headRef);
+}
+
+function matchesGitflowBranch(headRef, allowedTypes) {
+  if (hasInvalidPathSegments(headRef)) return false;
+  const escapedTypes = allowedTypes.map(escapeRegExp).join('|');
+  if (!escapedTypes) return false;
+  const re = new RegExp(`^(${escapedTypes})\\/[A-Za-z0-9._/-]+$`);
   return re.test(headRef);
 }
 
@@ -144,7 +163,7 @@ function evaluatePrPolicy({
       };
     }
 
-    if (matchesStructuredBranch(head, allowedTypes)) {
+    if (matchesStructuredBranch(head, allowedTypes) || matchesGitflowBranch(head, allowedTypes)) {
       return {
         ok: true,
         code: 'OK',
@@ -155,7 +174,7 @@ function evaluatePrPolicy({
     return {
       ok: false,
       code: 'INTEGRATION_BRANCH_INVALID',
-      message: `Integration accepts only '{user}/{${allowedTypes.join('|')}}/{slug}' or same-repo automated bot branches (got '${head}').`,
+      message: `Integration accepts only '{user}/{type}/{slug}', '{type}/{slug}' (where type is one of ${allowedTypes.join('|')}), or same-repo automated bot branches (got '${head}').`,
     };
   }
 
