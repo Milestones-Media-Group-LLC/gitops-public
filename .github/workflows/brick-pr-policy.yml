@@ -30,6 +30,7 @@ on:
         default: "integration"
 
 permissions:
+  actions: write
   contents: read
   pull-requests: read
 
@@ -54,3 +55,33 @@ jobs:
           exempt_authors: ${{ inputs.exempt_authors }}
           approvers: ${{ inputs.approvers }}
           target_branches: ${{ inputs.review_target_branches }}
+
+      # GitHub creates separate check runs for pull_request and pull_request_review
+      # even when they share the same job name. When an approval clears the review
+      # gate, rerun any stale failed pull_request run for the same workflow + SHA
+      # so the required check turns green without manual intervention.
+      - name: "Clear stale failed pull_request policy runs"
+        if: ${{ success() && inputs.require_maintainer_review && github.event_name == 'pull_request_review' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          WF_NAME: ${{ github.workflow }}
+        run: |
+          set -euo pipefail
+          if [ -z "$HEAD_SHA" ]; then
+            exit 0
+          fi
+          run_ids="$(gh api "repos/${REPO}/actions/runs?event=pull_request&head_sha=${HEAD_SHA}&status=completed&per_page=50" \
+            | jq -r --arg wf "$WF_NAME" '.workflow_runs[] | select(.name == $wf and .conclusion == "failure") | .id' || true)"
+          if [ -z "$run_ids" ]; then
+            echo "No stale failed pull_request runs found for '${WF_NAME}' at ${HEAD_SHA}."
+            exit 0
+          fi
+          for id in $run_ids; do
+            echo "Rerunning stale failed pull_request run ${id} for '${WF_NAME}' at ${HEAD_SHA}..."
+            if ! gh run rerun "$id" --repo "$REPO" --failed; then
+              echo "::warning::Could not rerun run ${id} (grant 'actions: write' to caller workflow permissions to clear stale pull_request failures automatically)."
+            fi
+          done
