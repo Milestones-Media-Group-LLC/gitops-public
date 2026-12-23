@@ -70,6 +70,7 @@ test('integration accepts same-repo automated bot branches and rejects fork bot 
     'dependabot/cargo/serde-1.0.210',
     'ci-bot/chore/subrepo-pull-demo-abc1234',
     'renovate/actions-checkout-4.x',
+    'stitch/consolidate-watch-modules-jm0-a8bb1f6a-cb1f-47cd-8c58-404d166eb613',
   ]) {
     const okRes = evaluatePrPolicy({
       baseRef: 'integration',
@@ -87,6 +88,34 @@ test('integration accepts same-repo automated bot branches and rejects fork bot 
     });
     assert.equal(forkBotRes.ok, false);
     assert.equal(forkBotRes.code, 'INTEGRATION_BRANCH_INVALID');
+  }
+});
+
+test('integration accepts gitflow {type}/{slug} branches and common abbreviations', () => {
+  for (const gitflowBranch of [
+    'feature/new-dashboard',
+    'feat/short-name',
+    'bugfix/crash-on-load',
+    'fix/typo',
+    'doc/update-readme',
+    'ref/simplify-parser',
+    'tests/add-coverage',
+    'release/v1.2.0',
+    'rel/1.2.0',
+    'hotfix/urgent-patch',
+    'support/v1.x',
+    'alice/feat/nested/task',
+    'alice/bugfix/login',
+    'alice/release/v2.0.0',
+  ]) {
+    const res = evaluatePrPolicy({
+      baseRef: 'integration',
+      headRef: gitflowBranch,
+      headRepo: REPO,
+      baseRepo: REPO,
+    });
+    assert.equal(res.ok, true, `expected ${gitflowBranch} -> integration to pass: ${res.message}`);
+    assert.equal(res.code, 'OK');
   }
 });
 
