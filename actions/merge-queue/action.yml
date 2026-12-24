@@ -50,6 +50,10 @@ inputs:
     description: "Comma-separated labels that opt a PR out of automatic Auto-Merge arming"
     required: false
     default: "do-not-merge,hold,manual-merge"
+  auto_linearize_mode:
+    description: "Auto-linearize clean merge-commit PRs on rebase conflict via merge-tree + commit-tree (all | bots-only | off)"
+    required: false
+    default: "all"
   token_source:
     description: "Credential tier label for queue comments (github-app | pat | github-token)"
     required: false
@@ -73,6 +77,7 @@ runs:
         AUTO_ARM_BASES: ${{ inputs.auto_arm_bases }}
         AUTO_ARM_MERGE_METHOD: ${{ inputs.auto_arm_merge_method }}
         AUTO_ARM_SKIP_LABELS: ${{ inputs.auto_arm_skip_labels }}
+        AUTO_LINEARIZE_MODE: ${{ inputs.auto_linearize_mode }}
         TOKEN_SOURCE: ${{ inputs.token_source }}
       with:
         github-token: ${{ inputs.github_token }}
@@ -139,5 +144,6 @@ runs:
             autoArmBases,
             autoArmMergeMethod: process.env.AUTO_ARM_MERGE_METHOD || 'REBASE',
             autoArmSkipLabels,
+            autoLinearizeMode: process.env.AUTO_LINEARIZE_MODE || 'all',
             tokenSource: process.env.TOKEN_SOURCE || 'github-token',
           });

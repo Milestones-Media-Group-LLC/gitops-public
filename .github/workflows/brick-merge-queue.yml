@@ -58,6 +58,11 @@ on:
         required: false
         type: string
         default: "do-not-merge,hold,manual-merge"
+      auto_linearize_mode:
+        description: "Auto-linearize clean merge-commit PRs on rebase conflict via merge-tree + commit-tree (all | bots-only | off)"
+        required: false
+        type: string
+        default: "all"
     secrets:
       MONOREPO_SYNC_APP_ID:
         required: false
@@ -122,6 +127,7 @@ jobs:
           auto_arm_bases: ${{ inputs.auto_arm_bases }}
           auto_arm_merge_method: ${{ inputs.auto_arm_merge_method }}
           auto_arm_skip_labels: ${{ inputs.auto_arm_skip_labels }}
+          auto_linearize_mode: ${{ inputs.auto_linearize_mode }}
           token_source: ${{ steps.tok.outputs.token_source }}
 
       - name: "Rebase explicitly requested PR (workflow_dispatch)"
@@ -140,4 +146,5 @@ jobs:
           auto_arm_bases: ${{ inputs.auto_arm_bases }}
           auto_arm_merge_method: ${{ inputs.auto_arm_merge_method }}
           auto_arm_skip_labels: ${{ inputs.auto_arm_skip_labels }}
+          auto_linearize_mode: ${{ inputs.auto_linearize_mode }}
           token_source: ${{ steps.tok.outputs.token_source }}
