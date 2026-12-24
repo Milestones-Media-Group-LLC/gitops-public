@@ -20,8 +20,9 @@ import tomllib
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Set, Tuple
 
-SEMVER_REGEX = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(?:-rc\.?([1-9]\d*))?$")
+SEMVER_REGEX = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(?:-(?:rc\.?([1-9]\d*)|dev(?:\.([1-9]\d*))?))?$")
 BASE_SEMVER_REGEX = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
+WORKSPACE_SEMVER_REGEX = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:-dev(?:\.[1-9]\d*)?)?$")
 PRUNED_DIRS: Set[str] = {
     ".git",
     "build",
@@ -44,22 +45,25 @@ def parse_tag(tag: str) -> Optional[Dict]:
     match = SEMVER_REGEX.match(cleaned)
     if not match:
         return None
-    major, minor, patch, rc = match.groups()
+    major, minor, patch, rc, dev_num = match.groups()
+    is_dev = "-dev" in cleaned and rc is None
     return {
         "major": int(major),
         "minor": int(minor),
         "patch": int(patch),
         "rc": int(rc) if rc is not None else None,
+        "dev": int(dev_num) if dev_num is not None else (0 if is_dev else None),
+        "is_dev": is_dev,
         "raw": cleaned,
     }
 
 
 def parse_base_semver(raw: str) -> Tuple[int, int, int]:
-    """Parses a strict X.Y.Z base version string."""
+    """Parses a strict X.Y.Z base version string (or X.Y.Z-dev workspace prerelease)."""
     cleaned = raw.strip()
-    m = BASE_SEMVER_REGEX.match(cleaned)
+    m = WORKSPACE_SEMVER_REGEX.match(cleaned)
     if not m:
-        raise ValueError(f"Invalid SemVer '{cleaned}' (expected strict X.Y.Z)")
+        raise ValueError(f"Invalid SemVer '{cleaned}' (expected strict X.Y.Z or X.Y.Z-dev)")
     return (int(m.group(1)), int(m.group(2)), int(m.group(3)))
 
 
@@ -88,14 +92,18 @@ def get_head_tags(root: Path, rev: str = "HEAD") -> List[str]:
     return [line.strip() for line in proc.stdout.splitlines() if line.strip()]
 
 
+def _is_full_release(parsed: Dict) -> bool:
+    return parsed["rc"] is None and not parsed.get("is_dev", False)
+
+
 def compute_next_rc(tags: Iterable[str]) -> str:
     """Computes the next Release Candidate tag from existing tags (tag-driven mode)."""
-    parsed_tags = [p for p in (parse_tag(t) for t in tags) if p is not None]
+    parsed_tags = [p for p in (parse_tag(t) for t in tags) if p is not None and not p.get("is_dev", False)]
 
     if not parsed_tags:
         return "v0.1.0-rc.1"
 
-    full_releases = [p for p in parsed_tags if p["rc"] is None]
+    full_releases = [p for p in parsed_tags if _is_full_release(p)]
 
     if not full_releases:
         max_base = max(
@@ -133,7 +141,7 @@ def compute_next_rc_from_version_file(
     allow_head_tagged: bool = False,
 ) -> Tuple[Optional[str], bool]:
     """
-    Computes the next RC tag driven by VERSION (X.Y.Z).
+    Computes the next RC tag driven by VERSION (X.Y.Z or X.Y.Z-dev).
 
     - Returns (None, False) if the target release tag vX.Y.Z already exists or
       HEAD already has a stable tag.
@@ -146,7 +154,7 @@ def compute_next_rc_from_version_file(
     parsed_point = [p for p in (parse_tag(t) for t in point_tags) if p is not None]
 
     if not allow_head_tagged:
-        if any(p["rc"] is None for p in parsed_point):
+        if any(_is_full_release(p) for p in parsed_point):
             return (None, False)
         point_rcs = [p for p in parsed_point if p["rc"] is not None]
         if point_rcs:
@@ -155,7 +163,7 @@ def compute_next_rc_from_version_file(
 
     parsed_all = [p for p in (parse_tag(t) for t in all_tags) if p is not None]
     release_exists = any(
-        p["rc"] is None and (p["major"], p["minor"], p["patch"]) == base_tuple
+        _is_full_release(p) and (p["major"], p["minor"], p["patch"]) == base_tuple
         for p in parsed_all
     )
     if release_exists:
@@ -171,11 +179,12 @@ def compute_next_rc_from_version_file(
 
 
 def is_prerelease(tag: str) -> bool:
-    """Returns True if the tag is a pre-release / release candidate."""
+    """Returns True if the tag is a pre-release, dev build, or release candidate."""
     parsed = parse_tag(tag)
-    if parsed and parsed["rc"] is not None:
+    if parsed and (parsed["rc"] is not None or parsed.get("is_dev", False)):
         return True
-    return "-rc" in tag.lower()
+    lower = tag.lower()
+    return "-rc" in lower or "-dev" in lower or "-nightly" in lower
 
 
 def compute_promoted_release(tags: Iterable[str], rc_tag: Optional[str] = None) -> str:
@@ -200,13 +209,17 @@ def compute_promoted_release(tags: Iterable[str], rc_tag: Optional[str] = None) 
 
 
 def normalize_semver(version_or_tag: str) -> str:
-    """Converts a tag (e.g., v0.1.0-rc.2 or 0.1.0) into a clean SemVer string without leading 'v'."""
+    """Converts a tag (e.g., v0.1.0-rc.2, v0.2.0-dev.1, 0.2.0-dev, or 0.1.0) into clean SemVer without leading 'v'."""
     parsed = parse_tag(version_or_tag)
     if not parsed:
         raise ValueError(f"Invalid SemVer version or tag: '{version_or_tag}'")
     base = f"{parsed['major']}.{parsed['minor']}.{parsed['patch']}"
     if parsed["rc"] is not None:
         return f"{base}-rc.{parsed['rc']}"
+    if parsed.get("is_dev", False):
+        if parsed["dev"]:
+            return f"{base}-dev.{parsed['dev']}"
+        return f"{base}-dev"
     return base
 
 
