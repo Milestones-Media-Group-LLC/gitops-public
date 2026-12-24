@@ -35,6 +35,8 @@ class TestReleaseTagger(unittest.TestCase):
             ("1.2.3", 1, 2, 3, None, "1.2.3"),
             ("v0.1.0-rc.1", 0, 1, 0, 1, "0.1.0-rc.1"),
             ("v2.5.1-rc3", 2, 5, 1, 3, "2.5.1-rc.3"),
+            ("0.2.0-dev", 0, 2, 0, None, "0.2.0-dev"),
+            ("v0.2.0-dev.1", 0, 2, 0, None, "0.2.0-dev.1"),
         ]
         for raw, maj, min_, patch, rc, expected_norm in cases:
             res = parse_tag(raw)
@@ -43,7 +45,7 @@ class TestReleaseTagger(unittest.TestCase):
             self.assertEqual((res["major"], res["minor"], res["patch"], res["rc"]), (maj, min_, patch, rc))
             self.assertEqual(normalize_semver(raw), expected_norm)
 
-        for bad in ("invalid", "v1", "v1.2", "v1.2.3.4", "v1.2.3-beta", "v0.1.0-rc.0", ""):
+        for bad in ("invalid", "v1", "v1.2", "v1.2.3.4", "v1.2.3-beta", "v0.1.0-rc.0", "v0.2.0-dev.0", ""):
             self.assertIsNone(parse_tag(bad), f"Expected None for invalid tag: {bad}")
             with self.assertRaises(ValueError):
                 normalize_semver(bad)
@@ -51,21 +53,27 @@ class TestReleaseTagger(unittest.TestCase):
     def test_is_prerelease_and_promote_rc(self) -> None:
         self.assertTrue(is_prerelease("v0.1.0-rc.1"))
         self.assertTrue(is_prerelease("v1.2.3-rc.4"))
+        self.assertTrue(is_prerelease("0.2.0-dev"))
+        self.assertTrue(is_prerelease("v0.2.0-dev.1"))
+        self.assertTrue(is_prerelease("v0.2.0-nightly.20261223"))
         self.assertFalse(is_prerelease("v0.1.0"))
         self.assertEqual(compute_promoted_release([], "v0.2.0-rc.5"), "v0.2.0")
         self.assertEqual(
-            compute_promoted_release(["v0.1.0-rc.1", "v0.2.0-rc.1", "v0.2.0-rc.3"]),
+            compute_promoted_release(["v0.1.0-rc.1", "v0.2.0-dev.1", "v0.2.0-rc.1", "v0.2.0-rc.3"]),
             "v0.2.0",
         )
         with self.assertRaises(ValueError):
-            compute_promoted_release(["v0.1.0"])
+            compute_promoted_release(["v0.1.0", "v0.2.0-dev.1"])
         with self.assertRaises(ValueError):
             compute_promoted_release([], "v0.1.0")
+        with self.assertRaises(ValueError):
+            compute_promoted_release([], "v0.2.0-dev.1")
 
     def test_compute_next_rc_tag_driven(self) -> None:
         self.assertEqual(compute_next_rc([]), "v0.1.0-rc.1")
         self.assertEqual(compute_next_rc(["v0.1.0-rc.1"]), "v0.1.0-rc.2")
         self.assertEqual(compute_next_rc(["v0.1.0"]), "v0.2.0-rc.1")
+        self.assertEqual(compute_next_rc(["v0.1.0", "v0.2.0-dev.1"]), "v0.2.0-rc.1")
         self.assertEqual(compute_next_rc(["v0.1.0", "v0.2.0-rc.1"]), "v0.2.0-rc.2")
         self.assertEqual(compute_next_rc(["v0.1.0", "v0.2.0-rc.1", "v0.2.0"]), "v0.3.0-rc.1")
 
@@ -85,6 +93,10 @@ class TestReleaseTagger(unittest.TestCase):
         )
         self.assertEqual(
             compute_next_rc_from_version_file("0.2.0", ["v0.1.0", "v0.1.0-rc.2"], []),
+            ("v0.2.0-rc.1", False),
+        )
+        self.assertEqual(
+            compute_next_rc_from_version_file("0.2.0-dev", ["v0.1.0", "v0.2.0-dev.1"], ["v0.2.0-dev.1"]),
             ("v0.2.0-rc.1", False),
         )
 
@@ -179,6 +191,11 @@ class TestReleaseTagger(unittest.TestCase):
                 self.assertEqual(pkgs["core-abi"]["version"], "0.2.0-rc.4")
                 self.assertEqual(pkgs["py-ext"]["version"], "0.2.0-rc.4")
                 self.assertEqual(pkgs["serde"]["version"], "1.0.210")
+
+                sync_all_versions("0.2.0-dev", root=root)
+                ok_dev, target_dev, discovered_dev = verify_all_versions(root=root)
+                self.assertTrue(ok_dev, f"dev verify failed (nested={nested}): {discovered_dev}")
+                self.assertEqual(target_dev, "0.2.0-dev")
 
     def test_missing_workspace_version_fails_closed_and_detects_drift(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
