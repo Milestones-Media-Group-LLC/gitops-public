@@ -2,6 +2,10 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 
 const queue = require('../../scripts/js/merge_queue');
 
@@ -1076,4 +1080,226 @@ test('handleEvent never re-arms on auto_merge_disabled or push even with autoArm
   });
   assert.equal(pushRes.action, 'empty');
   assert.equal(ghPush.calls.autoMergeEnabled.length, 0);
+});
+
+function setupMergeCommitPrFixture(headRef = 'stitch/screen-update', { conflictingTrunk = false } = {}) {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mq-linearize-'));
+  const bareDir = path.join(tmpDir, 'origin.git');
+  const workDir = path.join(tmpDir, 'work');
+  const git = (args, cwd = workDir) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+
+  execFileSync('git', ['init', '--bare', bareDir], { encoding: 'utf8' });
+  execFileSync('git', ['clone', bareDir, workDir], { encoding: 'utf8' });
+  git(['config', 'user.name', 'Test User']);
+  git(['config', 'user.email', 'test@example.com']);
+  git(['checkout', '-b', 'integration']);
+  fs.writeFileSync(path.join(workDir, 'shared.txt'), 'line1\nline2\nline3\n');
+  git(['add', 'shared.txt']);
+  git(['commit', '-m', 'chore: seed shared.txt']);
+  const base0 = git(['rev-parse', 'HEAD']);
+  git(['push', '-u', 'origin', 'integration']);
+
+  git(['checkout', '-b', headRef, base0]);
+  fs.writeFileSync(path.join(workDir, 'shared.txt'), 'branch-v1\nline2\nline3\n');
+  git(['add', 'shared.txt']);
+  git(['commit', '-m', 'feat: initial branch edit']);
+
+  git(['checkout', 'integration']);
+  fs.writeFileSync(path.join(workDir, 'shared.txt'), 'trunk-v1\nline2\nline3\n');
+  git(['add', 'shared.txt']);
+  git(['commit', '-m', 'fix: trunk edit 1']);
+  const base1 = git(['rev-parse', 'HEAD']);
+  git(['push', 'origin', 'integration']);
+
+  git(['checkout', headRef]);
+  try {
+    git(['merge', '--no-edit', base1]);
+  } catch (_) {
+    fs.writeFileSync(path.join(workDir, 'shared.txt'), 'merged-v1\nline2\nline3\n');
+    git(['add', 'shared.txt']);
+    git(['commit', '-m', 'Merge branch integration into branch']);
+  }
+  const prHeadSha = git(['rev-parse', 'HEAD']);
+  git(['push', '-u', 'origin', headRef]);
+
+  git(['checkout', 'integration']);
+  if (conflictingTrunk) {
+    fs.writeFileSync(path.join(workDir, 'shared.txt'), 'trunk-v2-conflict\nline2\nline3\n');
+    git(['add', 'shared.txt']);
+    git(['commit', '-m', 'fix: conflicting trunk edit 2']);
+  } else {
+    fs.writeFileSync(path.join(workDir, 'other.txt'), 'disjoint trunk advance\n');
+    git(['add', 'other.txt']);
+    git(['commit', '-m', 'chore: disjoint trunk advance']);
+  }
+  const baseLatest = git(['rev-parse', 'HEAD']);
+  git(['push', 'origin', 'integration']);
+
+  return {
+    headRef,
+    prHeadSha,
+    baseLatest,
+    git: (args) => git(args),
+    cleanup: () => fs.rmSync(tmpDir, { recursive: true, force: true }),
+  };
+}
+
+test('reconcileQueue auto-linearizes clean merge-commit PR via merge-tree + commit-tree without evicting', async () => {
+  const fx = setupMergeCommitPrFixture('stitch/levite-card-refresh');
+  try {
+    const core = makeCore();
+    const pr = makePr({
+      number: 99,
+      title: 'feat(levite): refresh card layout',
+      headRefName: fx.headRef,
+      headRefOid: fx.prHeadSha,
+      baseRefName: 'integration',
+      headRepository: { nameWithOwner: 'Milestones-Media-Group-LLC/levite' },
+      baseRepository: { nameWithOwner: 'Milestones-Media-Group-LLC/levite' },
+    });
+    const github = makeGithub({ openPRs: [pr] });
+
+    const res = await queue.reconcileQueue({
+      github,
+      core,
+      runGit: (args) => fx.git(args),
+      owner: 'Milestones-Media-Group-LLC',
+      repo: 'levite',
+      baseRef: 'integration',
+      eventName: 'push',
+      tokenSource: 'github-app',
+    });
+
+    assert.equal(res.action, 'linearized');
+    assert.equal(res.headPr, 99);
+    assert.deepEqual(res.evicted, []);
+    assert.equal(
+      github.calls.graphql.filter((c) => c.query.includes('disablePullRequestAutoMerge')).length,
+      0
+    );
+
+    fx.git(['fetch', 'origin', fx.headRef]);
+    const newHead = fx.git(['rev-parse', `origin/${fx.headRef}`]);
+    assert.equal(fx.git(['rev-parse', `${newHead}^`]), fx.baseLatest);
+    assert.equal(fx.git(['rev-list', '--merges', '--count', `origin/integration..origin/${fx.headRef}`]), '0');
+    assert.equal(fx.git(['show', `${newHead}:shared.txt`]), 'merged-v1\nline2\nline3');
+    assert.equal(fx.git(['show', `${newHead}:other.txt`]), 'disjoint trunk advance');
+    assert.ok(github.calls.comments.some((c) => c.body.includes('Linearized')));
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test('reconcileQueue evicts merge-commit PR when merge-tree has real conflicts', async () => {
+  const fx = setupMergeCommitPrFixture('stitch/conflicting-pr', { conflictingTrunk: true });
+  try {
+    const core = makeCore();
+    const pr = makePr({
+      number: 100,
+      headRefName: fx.headRef,
+      headRefOid: fx.prHeadSha,
+      baseRefName: 'integration',
+      headRepository: { nameWithOwner: 'Milestones-Media-Group-LLC/levite' },
+      baseRepository: { nameWithOwner: 'Milestones-Media-Group-LLC/levite' },
+    });
+    const github = makeGithub({ openPRs: [pr] });
+
+    const res = await queue.reconcileQueue({
+      github,
+      core,
+      runGit: (args) => fx.git(args),
+      owner: 'Milestones-Media-Group-LLC',
+      repo: 'levite',
+      baseRef: 'integration',
+      eventName: 'push',
+      tokenSource: 'github-app',
+    });
+
+    assert.equal(res.action, 'all_evicted');
+    assert.deepEqual(res.evicted, [{ number: 100, reason: 'rebase_conflict' }]);
+    assert.equal(
+      github.calls.graphql.filter((c) => c.query.includes('disablePullRequestAutoMerge')).length,
+      1
+    );
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test('rebaseSinglePR respects autoLinearizeMode bots-only and off', async () => {
+  const fx = setupMergeCommitPrFixture('alice/feature/human-merge-pr');
+  try {
+    const resBotsOnly = await queue.rebaseSinglePR({
+      github: makeGithub(),
+      core: makeCore(),
+      runGit: (args) => fx.git(args),
+      owner: 'Milestones-Media-Group-LLC',
+      repo: 'facetd',
+      pr: makePr({
+        number: 243,
+        headRefName: fx.headRef,
+        headRefOid: fx.prHeadSha,
+        baseRefName: 'integration',
+        headRepository: { nameWithOwner: 'Milestones-Media-Group-LLC/facetd' },
+        baseRepository: { nameWithOwner: 'Milestones-Media-Group-LLC/facetd' },
+      }),
+      isQueue: true,
+      autoLinearizeMode: 'bots-only',
+      tokenSource: 'github-app',
+    });
+    assert.equal(resBotsOnly.status, 'conflict');
+
+    const resAll = await queue.rebaseSinglePR({
+      github: makeGithub(),
+      core: makeCore(),
+      runGit: (args) => fx.git(args),
+      owner: 'Milestones-Media-Group-LLC',
+      repo: 'facetd',
+      pr: makePr({
+        number: 243,
+        headRefName: fx.headRef,
+        headRefOid: fx.prHeadSha,
+        baseRefName: 'integration',
+        headRepository: { nameWithOwner: 'Milestones-Media-Group-LLC/facetd' },
+        baseRepository: { nameWithOwner: 'Milestones-Media-Group-LLC/facetd' },
+      }),
+      isQueue: true,
+      autoLinearizeMode: 'all',
+      tokenSource: 'github-app',
+    });
+    assert.equal(resAll.status, 'linearized');
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test('handleEvent emits Dependabot secret-isolation warning when tokenSource is github-token', async () => {
+  const core = makeCore();
+  const github = makeGithub({ openPRs: [] });
+  await queue.handleEvent({
+    github,
+    context: {
+      eventName: 'pull_request',
+      actor: 'dependabot[bot]',
+      repo: { owner: 'Milestones-Media-Group-LLC', repo: 'SHAmen' },
+      payload: {
+        action: 'synchronize',
+        pull_request: {
+          number: 156,
+          base: { ref: 'integration' },
+          head: { ref: 'dependabot/cargo/serde-1.0' },
+          user: { login: 'dependabot[bot]' },
+        },
+      },
+    },
+    core,
+    runGit: () => '',
+    tokenSource: 'github-token',
+  });
+
+  assert.ok(
+    core.logs.warning.some(
+      (msg) => msg.includes('Dependabot') && msg.includes('Settings -> Secrets and variables -> Dependabot')
+    )
+  );
 });

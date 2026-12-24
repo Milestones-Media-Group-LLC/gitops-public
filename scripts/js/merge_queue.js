@@ -25,6 +25,16 @@ const DEPENDENCY_BOT_LOGINS = new Set([
   'app/renovate',
 ]);
 const DEPENDENCY_BOT_BRANCH_PREFIXES = ['dependabot/', 'renovate/'];
+const VALID_AUTO_LINEARIZE_MODES = ['all', 'bots-only', 'off'];
+const DEFAULT_AUTO_LINEARIZE_MODE = 'all';
+const LINEARIZE_BOT_BRANCH_PREFIXES = [
+  'dependabot/',
+  'renovate/',
+  'stitch/',
+  'ci-bot/',
+  'github-actions/',
+];
+const FULL_SHA_REGEX = /^[0-9a-f]{40}$/i;
 
 const OPEN_PRS_QUERY = `
   query($owner: String!, $repo: String!, $base: String!) {
@@ -139,6 +149,96 @@ function isDependencyBotPr(pr) {
   }
   const headRef = String(pr?.headRefName || pr?.head?.ref || '').trim();
   return DEPENDENCY_BOT_BRANCH_PREFIXES.some((prefix) => headRef.startsWith(prefix));
+}
+
+function isLinearizeBotPr(pr) {
+  if (isDependencyBotPr(pr)) {
+    return true;
+  }
+  const headRef = String(pr?.headRefName || pr?.head?.ref || '').trim();
+  return LINEARIZE_BOT_BRANCH_PREFIXES.some((prefix) => headRef.startsWith(prefix));
+}
+
+function isDependabotEvent(context) {
+  const actor = String(context?.actor || '').trim().toLowerCase();
+  const sender = String(context?.payload?.sender?.login || '').trim().toLowerCase();
+  if (DEPENDENCY_BOT_LOGINS.has(actor) || DEPENDENCY_BOT_LOGINS.has(sender)) {
+    return true;
+  }
+  return isDependencyBotPr(context?.payload?.pull_request);
+}
+
+function resolveAutoLinearizeMode(mode, core) {
+  const resolved = String(mode || DEFAULT_AUTO_LINEARIZE_MODE).trim();
+  if (!VALID_AUTO_LINEARIZE_MODES.includes(resolved)) {
+    core?.warning(
+      `Invalid autoLinearizeMode '${resolved}' (expected one of ${VALID_AUTO_LINEARIZE_MODES.join(', ')}); falling back to 'off'.`
+    );
+    return 'off';
+  }
+  return resolved;
+}
+
+function shouldAutoLinearize(pr, mode, core) {
+  const resolved = resolveAutoLinearizeMode(mode, core);
+  if (resolved === 'off') return false;
+  if (resolved === 'bots-only') return isLinearizeBotPr(pr);
+  return true;
+}
+
+function tryLinearizeCleanMergePr({ runGit, core, pr, baseRef, headRef, pushArgs }) {
+  let mergeCount = 0;
+  try {
+    mergeCount = Number(
+      runGit(['rev-list', '--merges', '--count', `origin/${baseRef}..origin/${headRef}`])
+    );
+  } catch (_) {
+    return null;
+  }
+  if (!Number.isFinite(mergeCount) || mergeCount <= 0) {
+    return null;
+  }
+
+  let rawTree = '';
+  try {
+    rawTree = String(runGit(['merge-tree', '--write-tree', `origin/${baseRef}`, `origin/${headRef}`]) || '');
+  } catch (mtErr) {
+    core.info(
+      `PR #${pr.number} (${headRef}): merge-tree check reported conflicts (${mtErr.message}); cannot auto-linearize.`
+    );
+    return null;
+  }
+
+  const treeSha = rawTree.split(/\r?\n/)[0].trim();
+  if (!FULL_SHA_REGEX.test(treeSha)) {
+    core.warning(`PR #${pr.number} (${headRef}): unexpected merge-tree output '${treeSha}'; skipping auto-linearize.`);
+    return null;
+  }
+
+  try {
+    const baseFullSha = runGit(['rev-parse', `origin/${baseRef}`]);
+    let subject = String(pr.title || '').trim();
+    if (!subject) {
+      try {
+        subject = String(
+          runGit(['log', '-1', '--no-merges', '--format=%s', `origin/${baseRef}..origin/${headRef}`]) || ''
+        ).trim();
+      } catch (_) {}
+    }
+    if (!subject) {
+      subject = `chore: linearize PR #${pr.number} onto ${baseRef}`;
+    }
+    const body = `Linearized PR #${pr.number} (${headRef}) onto ${baseRef} (${mergeCount} merge commit(s) collapsed after clean merge-tree check).`;
+    const commitSha = runGit(['commit-tree', treeSha, '-p', baseFullSha, '-m', subject, '-m', body]);
+    runGit(['reset', '--hard', commitSha]);
+    runGit([...pushArgs, 'origin', `HEAD:refs/heads/${headRef}`]);
+    const newSha = runGit(['rev-parse', '--short', 'HEAD']);
+    const baseSha = runGit(['rev-parse', '--short', `origin/${baseRef}`]);
+    return { newSha, baseSha, mergeCount };
+  } catch (linErr) {
+    core.warning(`PR #${pr.number} (${headRef}): auto-linearize failed: ${linErr.message}`);
+    return null;
+  }
 }
 
 function findFailedRequiredCheck(pr, requiredChecks = REQUIRED_INTEGRATION_CHECKS) {
@@ -375,6 +475,7 @@ async function rebaseSinglePR({
   failOnConflict = false,
   replyIfUpToDate = false,
   removeLabelOnConflict = null,
+  autoLinearizeMode = DEFAULT_AUTO_LINEARIZE_MODE,
   pushArgs = ['push', '--force-with-lease'],
 }) {
   const { number: prNum, id: prId, headRef, baseRef, headOid, headRepo, baseRepo } = normalizePrMeta(pr);
@@ -402,6 +503,7 @@ async function rebaseSinglePR({
     return { status: 'skipped', reason: 'protected' };
   }
 
+  let behindCount = 0;
   try {
     runGit([
       'fetch',
@@ -420,7 +522,7 @@ async function rebaseSinglePR({
       }
     }
 
-    const behindCount = Number(
+    behindCount = Number(
       runGit(['rev-list', '--count', `origin/${headRef}..origin/${baseRef}`])
     );
 
@@ -449,8 +551,9 @@ async function rebaseSinglePR({
       : `🔄 **Rebaser Bot:** Successfully rebased \`${headRef}\` onto \`${baseRef}\` (\`${baseSha}\` → \`${newSha}\`, ${behindCount} upstream commit(s) applied).`;
 
     if (tokenSource === 'github-token') {
-      successMsg +=
-        '\n\n> ⚠️ **Note:** Using default `GITHUB_TOKEN` (configure `MONOREPO_SYNC_APP_ID`+`MONOREPO_SYNC_APP_PRIVATE_KEY`, `MERGE_QUEUE_APP_ID`+`MERGE_QUEUE_APP_PRIVATE_KEY`, or `MERGE_QUEUE_TOKEN`), so CI checks triggered by this rebase may require manual approval (`action_required`).';
+      successMsg += isDependencyBotPr(pr)
+        ? '\n\n> ⚠️ **Note:** Using default `GITHUB_TOKEN` on a Dependabot PR. GitHub isolates Dependabot from Actions secrets — mirror `MONOREPO_SYNC_APP_ID` + `MONOREPO_SYNC_APP_PRIVATE_KEY` (or `MERGE_QUEUE_APP_*`) under **Settings → Secrets and variables → Dependabot** so rebased PRs do not stall at `action_required`.'
+        : '\n\n> ⚠️ **Note:** Using default `GITHUB_TOKEN` (configure `MONOREPO_SYNC_APP_ID`+`MONOREPO_SYNC_APP_PRIVATE_KEY`, `MERGE_QUEUE_APP_ID`+`MERGE_QUEUE_APP_PRIVATE_KEY`, or `MERGE_QUEUE_TOKEN`), so CI checks triggered by this rebase may require manual approval (`action_required`).';
     }
 
     core.info(successMsg);
@@ -467,6 +570,44 @@ async function rebaseSinglePR({
     try {
       runGit(['rebase', '--abort']);
     } catch (_) {}
+
+    if (shouldAutoLinearize(pr, autoLinearizeMode, core)) {
+      const linearized = tryLinearizeCleanMergePr({
+        runGit,
+        core,
+        pr,
+        baseRef,
+        headRef,
+        pushArgs,
+      });
+      if (linearized) {
+        let linMsg = isQueue
+          ? `🔄 **Merge Queue (#${queuePosition}/${queueSize}):** Linearized \`${headRef}\` onto \`${baseRef}\` (\`${linearized.baseSha}\` → \`${linearized.newSha}\`, ${linearized.mergeCount} merge commit(s) collapsed after clean \`merge-tree\` check). Waiting on CI checks before auto-merge.`
+          : `🔄 **Rebaser Bot:** Linearized \`${headRef}\` onto \`${baseRef}\` (\`${linearized.baseSha}\` → \`${linearized.newSha}\`, ${linearized.mergeCount} merge commit(s) collapsed after clean \`merge-tree\` check).`;
+
+        if (tokenSource === 'github-token') {
+          linMsg += isDependencyBotPr(pr)
+            ? '\n\n> ⚠️ **Note:** Using default `GITHUB_TOKEN` on a Dependabot PR. Mirror `MONOREPO_SYNC_APP_ID` + `MONOREPO_SYNC_APP_PRIVATE_KEY` (or `MERGE_QUEUE_APP_*`) under **Settings → Secrets and variables → Dependabot** so rebased PRs do not stall at `action_required`.'
+            : '\n\n> ⚠️ **Note:** Using default `GITHUB_TOKEN` (configure `MONOREPO_SYNC_APP_ID`+`MONOREPO_SYNC_APP_PRIVATE_KEY`, `MERGE_QUEUE_APP_ID`+`MERGE_QUEUE_APP_PRIVATE_KEY`, or `MERGE_QUEUE_TOKEN`), so CI checks triggered by this push may require manual approval (`action_required`).';
+        }
+
+        core.info(linMsg);
+        await github.rest.issues.createComment({
+          owner,
+          repo,
+          issue_number: prNum,
+          body: linMsg,
+        });
+
+        return {
+          status: 'linearized',
+          newSha: linearized.newSha,
+          baseSha: linearized.baseSha,
+          behindCount,
+          mergeCount: linearized.mergeCount,
+        };
+      }
+    }
 
     if (isQueue && prId) {
       await disableAutoMerge(github, prId);
@@ -536,6 +677,7 @@ async function reconcileQueue({
   requiredChecks = null,
   eventName,
   failedRun = null,
+  autoLinearizeMode = DEFAULT_AUTO_LINEARIZE_MODE,
   tokenSource = 'github-token',
   pushArgs = ['push', '--force-with-lease'],
 }) {
@@ -643,6 +785,7 @@ async function reconcileQueue({
       queueSize: remainingCount,
       failOnConflict: false,
       replyIfUpToDate: false,
+      autoLinearizeMode,
       pushArgs,
     });
 
@@ -669,6 +812,7 @@ async function reconcileAutoRebase({
   autoRebaseLabel = DEFAULT_AUTO_REBASE_LABEL,
   maxAutoRebases = DEFAULT_MAX_AUTO_REBASES,
   openPRs = null,
+  autoLinearizeMode = DEFAULT_AUTO_LINEARIZE_MODE,
   tokenSource = 'github-token',
   pushArgs = ['push', '--force-with-lease'],
 }) {
@@ -733,15 +877,17 @@ async function reconcileAutoRebase({
       failOnConflict: false,
       replyIfUpToDate: false,
       removeLabelOnConflict: autoRebaseLabel,
+      autoLinearizeMode,
       pushArgs,
     });
 
-    if (res.status === 'rebased') {
+    if (res.status === 'rebased' || res.status === 'linearized') {
       rebased.push({
         number: pr.number,
         headRefName: pr.headRefName,
         newSha: res.newSha,
         behindCount: res.behindCount,
+        ...(res.status === 'linearized' ? { linearized: true, mergeCount: res.mergeCount } : {}),
       });
     } else if (res.status === 'conflict') {
       conflicts.push({ number: pr.number, headRefName: pr.headRefName });
@@ -957,6 +1103,7 @@ async function handleEvent({
   autoArmBases = DEFAULT_AUTO_ARM_BASES,
   autoArmMergeMethod = DEFAULT_AUTO_ARM_MERGE_METHOD,
   autoArmSkipLabels = DEFAULT_AUTO_ARM_SKIP_LABELS,
+  autoLinearizeMode = DEFAULT_AUTO_LINEARIZE_MODE,
   tokenSource = 'github-token',
   pushArgs = ['push', '--force-with-lease'],
   allowedAssociations = ['OWNER', 'MEMBER', 'COLLABORATOR'],
@@ -970,9 +1117,15 @@ async function handleEvent({
   runGit(['fetch', 'origin', '--prune']);
 
   if (tokenSource === 'github-token') {
-    core.warning(
-      'Using default GITHUB_TOKEN. Configure MONOREPO_SYNC_APP_ID+MONOREPO_SYNC_APP_PRIVATE_KEY (or MERGE_QUEUE_APP_ID+MERGE_QUEUE_APP_PRIVATE_KEY / MERGE_QUEUE_TOKEN) so rebased PRs run CI automatically.'
-    );
+    if (isDependabotEvent(context)) {
+      core.warning(
+        'Using default GITHUB_TOKEN on a Dependabot event. Dependabot runs only receive Dependabot secrets (not Actions secrets) — mirror MONOREPO_SYNC_APP_ID+MONOREPO_SYNC_APP_PRIVATE_KEY (or MERGE_QUEUE_APP_*) under Settings -> Secrets and variables -> Dependabot so PRs do not stall at action_required.'
+      );
+    } else {
+      core.warning(
+        'Using default GITHUB_TOKEN. Configure MONOREPO_SYNC_APP_ID+MONOREPO_SYNC_APP_PRIVATE_KEY (or MERGE_QUEUE_APP_ID+MERGE_QUEUE_APP_PRIVATE_KEY / MERGE_QUEUE_TOKEN) so rebased PRs run CI automatically.'
+      );
+    }
   }
 
   if (context.eventName === 'issue_comment') {
@@ -997,6 +1150,7 @@ async function handleEvent({
       isQueue: false,
       failOnConflict: true,
       replyIfUpToDate: true,
+      autoLinearizeMode,
       pushArgs,
     });
   }
@@ -1019,6 +1173,7 @@ async function handleEvent({
       failOnConflict: false,
       replyIfUpToDate: false,
       removeLabelOnConflict: payload.label?.name || autoRebaseLabel,
+      autoLinearizeMode,
       pushArgs,
     });
   }
@@ -1053,6 +1208,7 @@ async function handleEvent({
         requiredChecks,
         eventName: context.eventName,
         failedRun: null,
+        autoLinearizeMode,
         tokenSource,
         pushArgs,
       });
@@ -1084,6 +1240,7 @@ async function handleEvent({
       isQueue: false,
       failOnConflict: true,
       replyIfUpToDate: false,
+      autoLinearizeMode,
       pushArgs,
     });
   }
@@ -1133,6 +1290,7 @@ async function handleEvent({
     requiredChecks,
     eventName: normalizedEventName,
     failedRun,
+    autoLinearizeMode,
     tokenSource,
     pushArgs,
   });
@@ -1156,6 +1314,7 @@ async function handleEvent({
       autoRebaseMode: resolvedAutoRebaseMode,
       autoRebaseLabel,
       maxAutoRebases,
+      autoLinearizeMode,
       tokenSource,
       pushArgs,
     });
@@ -1184,6 +1343,8 @@ module.exports = {
   DEFAULT_AUTO_ARM_BASES,
   DEFAULT_AUTO_ARM_SKIP_LABELS,
   AUTO_ARM_PR_ACTIONS,
+  VALID_AUTO_LINEARIZE_MODES,
+  DEFAULT_AUTO_LINEARIZE_MODE,
   OPEN_PRS_QUERY,
   normalizeMergeMethod,
   isProtectedOrPromotionBranch,
@@ -1191,6 +1352,10 @@ module.exports = {
   hasLabel,
   hasAnyLabel,
   isDependencyBotPr,
+  isLinearizeBotPr,
+  isDependabotEvent,
+  shouldAutoLinearize,
+  tryLinearizeCleanMergePr,
   isAutoArmEligible,
   findFailedRequiredCheck,
   selectQueueCandidates,
