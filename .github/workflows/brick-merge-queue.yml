@@ -87,13 +87,18 @@ permissions:
 jobs:
   merge-queue:
     name: "FIFO Auto-Merge Queue & Rebaser"
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: >-
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
+      (github.event_name != 'issue_comment' ||
+        github.event.comment.author_association == 'OWNER' ||
+        github.event.comment.author_association == 'MEMBER' ||
+        github.event.comment.author_association == 'COLLABORATOR')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - name: "Mint scoped sync/queue token"
         id: tok
-        uses: Milestones-Media-Group-LLC/gitops-public/actions/mint-sync-token@main
+        uses: Milestones-Media-Group-LLC/gitops-public/actions/mint-sync-token@d79c5898afcb9fd447f7702c2543614ae030115c # d79c589
         with:
           merge_queue_app_id: ${{ secrets.MERGE_QUEUE_APP_ID }}
           merge_queue_app_private_key: ${{ secrets.MERGE_QUEUE_APP_PRIVATE_KEY }}
@@ -106,7 +111,7 @@ jobs:
           repositories: ${{ github.event.repository.name }}
 
       - name: "Checkout caller repository with full history"
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           token: ${{ steps.tok.outputs.token }}
           fetch-depth: 0
@@ -114,7 +119,7 @@ jobs:
 
       - name: "Run FIFO merge_queue.js"
         if: inputs.pr_number == ''
-        uses: Milestones-Media-Group-LLC/gitops-public/actions/merge-queue@main
+        uses: Milestones-Media-Group-LLC/gitops-public/actions/merge-queue@d79c5898afcb9fd447f7702c2543614ae030115c # d79c589
         with:
           github_token: ${{ steps.tok.outputs.token }}
           base_branch: ${{ inputs.base_branch }}
@@ -132,7 +137,7 @@ jobs:
 
       - name: "Rebase explicitly requested PR (workflow_dispatch)"
         if: inputs.pr_number != ''
-        uses: Milestones-Media-Group-LLC/gitops-public/actions/merge-queue@main
+        uses: Milestones-Media-Group-LLC/gitops-public/actions/merge-queue@d79c5898afcb9fd447f7702c2543614ae030115c # d79c589
         with:
           github_token: ${{ steps.tok.outputs.token }}
           base_branch: ${{ inputs.base_branch }}

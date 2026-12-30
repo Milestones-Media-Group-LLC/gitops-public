@@ -54,9 +54,9 @@ jobs:
       tree: ${{ steps.gate.outputs.tree }}
       code: ${{ steps.filter.outputs.code }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - id: gate
-        uses: Milestones-Media-Group-LLC/gitops-public/actions/tree-gate@main
+        uses: Milestones-Media-Group-LLC/gitops-public/actions/tree-gate@d79c5898afcb9fd447f7702c2543614ae030115c # d79c589
         with:
           mode: check
           name: ${{ inputs.name }}
@@ -65,7 +65,7 @@ jobs:
           prefix: ${{ inputs.prefix }}
           enabled: ${{ inputs.enabled && 'true' || 'false' }}
       - id: filter
-        uses: dorny/paths-filter@v4
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4
         with:
           filters: |
             code:
