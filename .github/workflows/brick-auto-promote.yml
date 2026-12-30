@@ -81,7 +81,7 @@ jobs:
     steps:
       - name: "Mint scoped promotion token"
         id: tok
-        uses: Milestones-Media-Group-LLC/gitops-public/actions/mint-sync-token@main
+        uses: Milestones-Media-Group-LLC/gitops-public/actions/mint-sync-token@d79c5898afcb9fd447f7702c2543614ae030115c # d79c589
         with:
           merge_queue_app_id: ${{ secrets.MERGE_QUEUE_APP_ID }}
           merge_queue_app_private_key: ${{ secrets.MERGE_QUEUE_APP_PRIVATE_KEY }}
@@ -94,7 +94,7 @@ jobs:
           repositories: ${{ github.event.repository.name }}
 
       - name: "Checkout caller repository with full history"
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           token: ${{ steps.tok.outputs.token }}
           fetch-depth: 0
@@ -102,7 +102,7 @@ jobs:
 
       - name: "Run auto_promote.js promoteIntegration"
         id: promote
-        uses: Milestones-Media-Group-LLC/gitops-public/actions/auto-promote@main
+        uses: Milestones-Media-Group-LLC/gitops-public/actions/auto-promote@d79c5898afcb9fd447f7702c2543614ae030115c # d79c589
         with:
           github_token: ${{ steps.tok.outputs.token }}
           source_branch: ${{ inputs.source_branch }}

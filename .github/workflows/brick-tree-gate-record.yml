@@ -39,8 +39,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-      - uses: Milestones-Media-Group-LLC/gitops-public/actions/tree-gate@main
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: Milestones-Media-Group-LLC/gitops-public/actions/tree-gate@d79c5898afcb9fd447f7702c2543614ae030115c # d79c589
         with:
           mode: record
           name: ${{ inputs.name }}
